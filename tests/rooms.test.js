@@ -35,6 +35,17 @@ test('findPlayerByToken finds a player by their reconnect token', () => {
   removeRoom(code);
 });
 
+test('joinRoom errors once the room reaches its configured player count', () => {
+  const { code } = createRoom('Alice', { playerCount: 2, optionalRoles: {} });
+  const first = joinRoom(code, 'Bob');
+  assert.strictEqual(first.error, undefined);
+  assert.strictEqual(getRoom(code).players.length, 2);
+  const second = joinRoom(code, 'Carol');
+  assert.match(second.error, /full/i);
+  assert.strictEqual(getRoom(code).players.length, 2);
+  removeRoom(code);
+});
+
 test('removeRoom deletes the room', () => {
   const { code } = createRoom('Alice', { playerCount: 5, optionalRoles: {} });
   removeRoom(code);

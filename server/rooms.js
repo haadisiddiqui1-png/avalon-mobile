@@ -46,6 +46,7 @@ function joinRoom(code, playerName) {
   const room = rooms.get(code);
   if (!room) return { error: `Room ${code} not found.` };
   if (room.phase !== 'lobby') return { error: 'This game has already started.' };
+  if (room.players.length >= room.settings.playerCount) return { error: 'This game is full.' };
   const player = makePlayer(playerName, crypto.randomUUID());
   room.players.push(player);
   return { player };
