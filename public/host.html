@@ -1,0 +1,28 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Host a Game — Avalon</title>
+  <link rel="stylesheet" href="/css/style.css">
+</head>
+<body>
+  <main class="setup">
+    <h1>Host a Game</h1>
+    <input id="hostName" placeholder="Your name" maxlength="20">
+    <label>Players: <span id="countLabel">7</span></label>
+    <input type="range" id="playerCount" min="5" max="14" value="7">
+    <label><input type="checkbox" id="percival"> Percival</label>
+    <label><input type="checkbox" id="mordred"> Mordred</label>
+    <label><input type="checkbox" id="morgana"> Morgana</label>
+    <label><input type="checkbox" id="oberon"> Oberon</label>
+    <p id="validationError" class="error"></p>
+    <button id="createBtn">Create Game</button>
+  </main>
+  <script src="/socket.io/socket.io.js"></script>
+  <script src="/js/client.js"></script>
+  <script>
+    initHostSetup();
+  </script>
+</body>
+</html>
