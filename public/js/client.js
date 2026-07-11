@@ -313,6 +313,12 @@ function initGame() {
   socket.on('role:yours', (role) => {
     myAlignment = role.alignment;
     myRolePayload = role;
+    if (role.isReconnectRestore) {
+      // Reconnect restore: the player already saw/acknowledged their role before. Just
+      // store it (so the "View my role" overlay still works) and let whatever phase
+      // event the server also re-emits render normally, without gating behind Continue.
+      return;
+    }
     gate((cont) => renderRoleReveal(role, cont), 'Waiting for the game to start...');
   });
 

@@ -98,7 +98,7 @@ module.exports = function registerSocketHandlers(io) {
       socket.emit('room:joined', { code, reconnectToken, you: { index } });
       if (player.role) {
         const knowledge = computeKnowledge(room.players.map((p) => p.role));
-        socket.emit('role:yours', buildRolePayload(room, index, knowledge[index]));
+        socket.emit('role:yours', buildRolePayload(room, index, knowledge[index], true));
       }
       reemitCurrentPhase(io, socket, room);
       broadcastState(io, room);
@@ -325,7 +325,7 @@ function emitFinalReveal(io, room) {
   });
 }
 
-function buildRolePayload(room, playerIndex, knowledge) {
+function buildRolePayload(room, playerIndex, knowledge, isReconnectRestore = false) {
   const player = room.players[playerIndex];
   const playerNames = room.players.map((p) => p.name);
   return {
@@ -334,5 +334,6 @@ function buildRolePayload(room, playerIndex, knowledge) {
     assassinDuty: player.role.assassinDuty,
     seesPlayerNames: knowledge.seesPlayerIndexes.map((i) => playerNames[i]),
     seesAsAmbiguousNames: knowledge.seesAsAmbiguous.map((i) => playerNames[i]),
+    isReconnectRestore,
   };
 }
