@@ -220,6 +220,10 @@ module.exports = function registerSocketHandlers(io) {
       if (!guesser || !(guesser.role.role === 'assassin' || guesser.role.assassinDuty)) return;
 
       const guessedPlayer = room.players[guessedPlayerIndex];
+      if (!guessedPlayer) {
+        socket.emit('error:message', { message: 'Invalid guess.' });
+        return;
+      }
       const correct = guessedPlayer.role.role === 'merlin';
       room.phase = 'ended';
       const result = {
