@@ -21,8 +21,13 @@ function initHostSetup() {
   updateEvilCount();
 
   document.getElementById('createBtn').addEventListener('click', () => {
+    const hostName = document.getElementById('hostName').value.trim();
+    if (!hostName) {
+      document.getElementById('validationError').textContent = 'Please enter your name.';
+      return;
+    }
     socket.emit('host:create', {
-      hostName: document.getElementById('hostName').value || 'Host',
+      hostName,
       playerCount: Number(slider.value),
       optionalRoles: readOptionalRoles(),
     });
@@ -44,7 +49,12 @@ function initHostSetup() {
 function initJoin() {
   document.getElementById('joinBtn').addEventListener('click', () => {
     const code = document.getElementById('roomCode').value.toUpperCase();
-    socket.emit('player:join', { code, name: document.getElementById('playerName').value || 'Player' });
+    const name = document.getElementById('playerName').value.trim();
+    if (!name) {
+      document.getElementById('joinError').textContent = 'Please enter your name.';
+      return;
+    }
+    socket.emit('player:join', { code, name });
   });
 
   socket.on('room:joined', ({ code, reconnectToken }) => {
