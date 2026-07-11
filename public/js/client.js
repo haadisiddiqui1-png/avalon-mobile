@@ -157,8 +157,8 @@ function initGame() {
     if (state.phase === 'lobby') renderLobby(state);
   });
 
-  socket.on('proposal:new', ({ leaderIndex, questNumber, teamSize }) => {
-    renderProposing({ players: latestPlayers }, leaderIndex, questNumber, teamSize);
+  socket.on('proposal:new', ({ leaderIndex, questNumber, teamSize, teamPlayerIndexes }) => {
+    renderVoting({ players: latestPlayers }, teamPlayerIndexes);
   });
 
   socket.on('proposal:result', ({ approved, votes }) => {
@@ -166,8 +166,8 @@ function initGame() {
     document.getElementById('app').innerHTML = `<div class="lobby"><p>${approved ? 'Approved' : 'Rejected'} — ${summary}</p></div>`;
   });
 
-  socket.on('proposal:rejected-next-leader', () => {
-    // proposing screen re-renders on the next 'proposal:new' broadcast the new leader triggers
+  socket.on('proposal:rejected-next-leader', ({ leaderIndex, questNumber, teamSize }) => {
+    renderProposing({ players: latestPlayers }, leaderIndex, questNumber, teamSize);
   });
 
   socket.on('role:yours', (role) => {

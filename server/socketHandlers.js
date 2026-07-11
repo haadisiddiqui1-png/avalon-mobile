@@ -81,6 +81,15 @@ module.exports = function registerSocketHandlers(io) {
         io.to(player.socketId).emit('role:yours', buildRolePayload(room, i, knowledge[i]));
       });
       broadcastState(io, room);
+
+      room.phase = 'proposing';
+      const firstQuestNumber = room.questResults.length + 1;
+      const firstTeamSize = room.questTeamSizes[firstQuestNumber - 1];
+      io.to(code).emit('proposal:rejected-next-leader', {
+        leaderIndex: room.currentLeaderIndex,
+        questNumber: firstQuestNumber,
+        teamSize: firstTeamSize,
+      });
     });
 
     socket.on('leader:propose', ({ code, teamPlayerIndexes }) => {
@@ -136,7 +145,13 @@ module.exports = function registerSocketHandlers(io) {
           room.currentLeaderIndex = nextLeaderIndex(room.currentLeaderIndex, room.players.length);
           room.currentProposal = null;
           room.phase = 'proposing';
-          io.to(code).emit('proposal:rejected-next-leader', { leaderIndex: room.currentLeaderIndex });
+          const nextQuestNumber = room.questResults.length + 1;
+          const nextTeamSize = room.questTeamSizes[nextQuestNumber - 1];
+          io.to(code).emit('proposal:rejected-next-leader', {
+            leaderIndex: room.currentLeaderIndex,
+            questNumber: nextQuestNumber,
+            teamSize: nextTeamSize,
+          });
         }
       }
     });
