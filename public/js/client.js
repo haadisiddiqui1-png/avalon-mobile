@@ -76,16 +76,33 @@ function renderLobby(state) {
   }
 }
 
+const ROLE_DESCRIPTIONS = {
+  merlin: 'You know who the Evil players are. Guide Good without giving yourself away — if Good wins 3 quests, the Assassin gets one guess at who you are, and a correct guess flips the win to Evil.',
+  percival: 'You know who Merlin is (or, if Morgana is in play, you see two candidates and can\'t tell which is the real Merlin). Help protect Merlin\'s identity without confirming it to Evil.',
+  servant: 'You have no special knowledge. Vote on teams and complete quests honestly to help Good win 3 quests.',
+  mordred: 'You are Evil, and you know the other Evil players (except Oberon, if in play). You are hidden from Merlin\'s sight — Merlin cannot see that you are Evil.',
+  morgana: 'You are Evil, and you know the other Evil players (except Oberon, if in play). You appear to Percival as a possible Merlin, creating confusion about who the real Merlin is.',
+  oberon: 'You are Evil, but you do not know who the other Evil players are, and they do not know you. You must sabotage quests without any team coordination.',
+  minion: 'You are Evil, and you know the other Evil players (except Oberon, if in play). Sabotage quests and vote to help Evil fail 3 quests or force 5 rejected proposals.',
+  assassin: 'You are Evil, and you know the other Evil players (except Oberon, if in play). If Good completes 3 successful quests, you get one guess at who Merlin is — guess correctly and Evil wins anyway.',
+};
+
 function roleCardMarkup(role) {
   const knownList = role.seesPlayerNames.length
     ? `<p>You know: ${role.seesPlayerNames.join(', ')}</p>` : '';
   const ambiguousList = role.seesAsAmbiguousNames.length
     ? `<p>One of these is Merlin: ${role.seesAsAmbiguousNames.join(', ')}</p>` : '';
+  const assassinDutyNote = role.assassinDuty
+    ? '<p>No optional Evil roles are in play, so you also carry the Assassin\'s duty: if Good completes 3 quests, you get one guess at who Merlin is.</p>'
+    : '';
+  const description = ROLE_DESCRIPTIONS[role.role] || '';
   return `
     <h2>${role.role.toUpperCase()}</h2>
     <p>You are ${role.alignment === 'good' ? 'GOOD' : 'EVIL'}</p>
+    <p class="role-description">${description}</p>
     ${knownList}
     ${ambiguousList}
+    ${assassinDutyNote}
   `;
 }
 
