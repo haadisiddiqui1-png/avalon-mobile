@@ -8,6 +8,7 @@ body {
   color: #f2f2f5;
 }
 .landing, .setup, .lobby, .role-reveal {
+  position: relative;
   min-height: 100vh;
   display: flex;
   flex-direction: column;
@@ -57,4 +58,13 @@ input {
 }
 .role-option .role-description {
   margin: 0.2rem 0 0.8rem 1.6rem;
+}
+.back-button {
+  position: absolute;
+  top: 1rem;
+  left: 1rem;
+  min-width: 0;
+  padding: 0.5rem 1rem;
+  font-size: 0.95rem;
+  background: #2a2a35;
 }
