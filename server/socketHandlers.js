@@ -145,6 +145,7 @@ module.exports = function registerSocketHandlers(io) {
           if (gameEnd.ended) {
             room.phase = 'ended';
             io.to(code).emit('game:ended', gameEnd);
+            emitFinalReveal(io, room);
             return;
           }
           room.currentLeaderIndex = nextLeaderIndex(room.currentLeaderIndex, room.players.length);
@@ -188,6 +189,7 @@ module.exports = function registerSocketHandlers(io) {
         if (gameEnd.ended) {
           room.phase = 'ended';
           io.to(code).emit('game:ended', gameEnd);
+          emitFinalReveal(io, room);
           return;
         }
 
@@ -211,6 +213,24 @@ module.exports = function registerSocketHandlers(io) {
       }
     });
 
+    socket.on('assassin:guess', ({ code, guessedPlayerIndex }) => {
+      const room = getRoom(code);
+      if (!room || room.phase !== 'assassin') return;
+      const guesser = room.players.find((p) => p.socketId === socket.id);
+      if (!guesser || !(guesser.role.role === 'assassin' || guesser.role.assassinDuty)) return;
+
+      const guessedPlayer = room.players[guessedPlayerIndex];
+      const correct = guessedPlayer.role.role === 'merlin';
+      room.phase = 'ended';
+      const result = {
+        ended: true,
+        winner: correct ? 'evil' : 'good',
+        reason: correct ? 'assassin-correct' : 'assassin-wrong',
+      };
+      io.to(code).emit('game:ended', result);
+      emitFinalReveal(io, room);
+    });
+
     socket.on('disconnect', () => {
       const room = getRoom(socket.data.code);
       if (!room) return;
@@ -220,6 +240,12 @@ module.exports = function registerSocketHandlers(io) {
     });
   });
 };
+
+function emitFinalReveal(io, room) {
+  io.to(room.code).emit('game:finalReveal', {
+    players: room.players.map((p) => ({ name: p.name, role: p.role.role, alignment: p.role.alignment })),
+  });
+}
 
 function buildRolePayload(room, playerIndex, knowledge) {
   const player = room.players[playerIndex];

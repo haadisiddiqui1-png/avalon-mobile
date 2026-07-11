@@ -167,6 +167,40 @@ function submitCard(fail) {
   document.getElementById('app').innerHTML = '<div class="lobby"><p>Card submitted. Waiting for the rest of the team...</p></div>';
 }
 
+function renderAssassinPhase(myPlayerIndex, players, myRole) {
+  const app = document.getElementById('app');
+  const isAssassin = myRole && (myRole.role === 'assassin' || myRole.assassinDuty);
+  if (!isAssassin) {
+    app.innerHTML = '<div class="lobby"><p>Good has completed 3 quests. The Assassin is deciding who Merlin is...</p></div>';
+    return;
+  }
+  const options = players.map((p, i) => `<label><input type="radio" name="guess" value="${i}"> ${p.name}</label>`).join('<br>');
+  app.innerHTML = `
+    <div class="lobby">
+      <h2>Who is Merlin?</h2>
+      ${options}
+      <button id="guessBtn">Confirm Guess</button>
+    </div>
+  `;
+  document.getElementById('guessBtn').addEventListener('click', () => {
+    const picked = document.querySelector('input[name="guess"]:checked');
+    if (!picked) { alert('Pick a player first.'); return; }
+    socket.emit('assassin:guess', { code: localStorage.getItem('avalon:code'), guessedPlayerIndex: Number(picked.value) });
+  });
+}
+
+function renderEndScreen(endResult, finalReveal) {
+  const app = document.getElementById('app');
+  const rows = finalReveal.players.map((p) => `<li>${p.name} — ${p.role} (${p.alignment})</li>`).join('');
+  app.innerHTML = `
+    <div class="lobby">
+      <h1>${endResult.winner.toUpperCase()} WINS</h1>
+      <p>${endResult.reason}</p>
+      <ul>${rows}</ul>
+    </div>
+  `;
+}
+
 function initGame() {
   const code = localStorage.getItem('avalon:code');
   const token = localStorage.getItem('avalon:token');
@@ -175,6 +209,8 @@ function initGame() {
   socket.emit('player:reconnect', { code, reconnectToken: token });
 
   let currentTeamPlayerIndexes = [];
+  let myRolePayload = null;
+  let pendingEndResult = null;
 
   socket.on('room:state', (state) => {
     latestPlayers = state.players;
@@ -197,7 +233,20 @@ function initGame() {
 
   socket.on('role:yours', (role) => {
     myAlignment = role.alignment;
+    myRolePayload = role;
     renderRoleReveal(role);
+  });
+
+  socket.on('assassin:phase-begin', () => {
+    renderAssassinPhase(myPlayerIndex, latestPlayers, myRolePayload);
+  });
+
+  socket.on('game:ended', (result) => {
+    pendingEndResult = result;
+  });
+
+  socket.on('game:finalReveal', (finalReveal) => {
+    renderEndScreen(pendingEndResult, finalReveal);
   });
 
   socket.on('quest:begin', ({ teamPlayerIndexes }) => {
