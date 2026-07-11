@@ -61,7 +61,7 @@ module.exports = function registerSocketHandlers(io) {
       socket.join(code);
       socket.data.code = code;
       socket.data.reconnectToken = room.players[0].reconnectToken;
-      socket.emit('room:joined', { code, reconnectToken: room.players[0].reconnectToken });
+      socket.emit('room:joined', { code, reconnectToken: room.players[0].reconnectToken, you: { index: 0 } });
       broadcastState(io, room);
     });
 
@@ -76,8 +76,10 @@ module.exports = function registerSocketHandlers(io) {
       socket.join(code);
       socket.data.code = code;
       socket.data.reconnectToken = player.reconnectToken;
-      socket.emit('room:joined', { code, reconnectToken: player.reconnectToken });
-      broadcastState(io, getRoom(code));
+      const room = getRoom(code);
+      const index = room.players.indexOf(player);
+      socket.emit('room:joined', { code, reconnectToken: player.reconnectToken, you: { index } });
+      broadcastState(io, room);
     });
 
     socket.on('player:reconnect', ({ code, reconnectToken }) => {
@@ -92,12 +94,13 @@ module.exports = function registerSocketHandlers(io) {
       socket.join(code);
       socket.data.code = code;
       socket.data.reconnectToken = reconnectToken;
-      socket.emit('room:joined', { code, reconnectToken });
+      const index = room.players.indexOf(player);
+      socket.emit('room:joined', { code, reconnectToken, you: { index } });
       if (player.role) {
         const knowledge = computeKnowledge(room.players.map((p) => p.role));
-        const index = room.players.indexOf(player);
         socket.emit('role:yours', buildRolePayload(room, index, knowledge[index]));
       }
+      reemitCurrentPhase(io, socket, room);
       broadcastState(io, room);
     });
 
@@ -287,6 +290,34 @@ module.exports = function registerSocketHandlers(io) {
     });
   });
 };
+
+function reemitCurrentPhase(io, socket, room) {
+  if (room.phase === 'proposing') {
+    const questNumber = room.questResults.length + 1;
+    const teamSize = room.questTeamSizes[questNumber - 1];
+    socket.emit('proposal:rejected-next-leader', {
+      leaderIndex: room.currentLeaderIndex,
+      questNumber,
+      teamSize,
+    });
+  } else if (room.phase === 'voting' && room.currentProposal) {
+    socket.emit('proposal:new', {
+      leaderIndex: room.currentLeaderIndex,
+      questNumber: room.currentProposal.questNumber,
+      teamSize: room.currentProposal.teamPlayerIndexes.length,
+      teamPlayerIndexes: room.currentProposal.teamPlayerIndexes,
+    });
+  } else if (room.phase === 'questing' && room.currentProposal) {
+    socket.emit('quest:begin', {
+      questNumber: room.currentProposal.questNumber,
+      teamPlayerIndexes: room.currentProposal.teamPlayerIndexes,
+    });
+  } else if (room.phase === 'assassin') {
+    socket.emit('assassin:phase-begin', {});
+  }
+  // phase === 'ended': winner/reason/full role reveal aren't stored on the room object,
+  // so we can't reconstruct game:ended/game:finalReveal payloads here. Known gap — see report.
+}
 
 function emitFinalReveal(io, room) {
   io.to(room.code).emit('game:finalReveal', {
