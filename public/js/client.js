@@ -76,27 +76,93 @@ function renderLobby(state) {
   }
 }
 
-function renderRoleReveal(role) {
-  const app = document.getElementById('app');
+function roleCardMarkup(role) {
   const knownList = role.seesPlayerNames.length
     ? `<p>You know: ${role.seesPlayerNames.join(', ')}</p>` : '';
   const ambiguousList = role.seesAsAmbiguousNames.length
     ? `<p>One of these is Merlin: ${role.seesAsAmbiguousNames.join(', ')}</p>` : '';
+  return `
+    <h2>${role.role.toUpperCase()}</h2>
+    <p>You are ${role.alignment === 'good' ? 'GOOD' : 'EVIL'}</p>
+    ${knownList}
+    ${ambiguousList}
+  `;
+}
+
+function renderRoleReveal(role, onContinue) {
+  const app = document.getElementById('app');
   app.innerHTML = `
     <div class="role-reveal">
       <div class="role-card" id="roleCard">
-        <h2>${role.role.toUpperCase()}</h2>
-        <p>You are ${role.alignment === 'good' ? 'GOOD' : 'EVIL'}</p>
-        ${knownList}
-        ${ambiguousList}
-        <button id="hideBtn">Hide</button>
+        ${roleCardMarkup(role)}
+        <button id="continueBtn">Continue</button>
       </div>
     </div>
   `;
-  document.getElementById('hideBtn').addEventListener('click', () => {
-    app.innerHTML = '<button id="peekBtn">Tap to view your role again</button>';
-    document.getElementById('peekBtn').addEventListener('click', () => renderRoleReveal(role));
+  document.getElementById('continueBtn').addEventListener('click', () => {
+    addRoleViewButton(role);
+    onContinue();
   });
+}
+
+// Persistent "View my role" button, attached to <body> (a sibling of #app) so that
+// re-rendering #app on every phase transition doesn't wipe it out.
+function addRoleViewButton(role) {
+  if (document.getElementById('viewRoleBtn')) return;
+  const btn = document.createElement('button');
+  btn.id = 'viewRoleBtn';
+  btn.textContent = 'View my role';
+  btn.style.cssText = 'position:fixed;top:8px;right:8px;z-index:900;';
+  btn.addEventListener('click', () => showRoleOverlay(role));
+  document.body.appendChild(btn);
+}
+
+function showRoleOverlay(role) {
+  if (document.getElementById('roleOverlay')) return;
+  const overlay = document.createElement('div');
+  overlay.id = 'roleOverlay';
+  overlay.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,0.85);color:#fff;display:flex;align-items:center;justify-content:center;z-index:1000;';
+  overlay.innerHTML = `
+    <div class="role-card">
+      ${roleCardMarkup(role)}
+      <button id="closeRoleOverlayBtn">Close</button>
+    </div>
+  `;
+  document.body.appendChild(overlay);
+  document.getElementById('closeRoleOverlayBtn').addEventListener('click', () => overlay.remove());
+}
+
+// --- Acknowledgment gate: used by the role-reveal screen and by proposal/quest result
+// screens so a phase-transition event that arrives while the player hasn't yet clicked
+// "Continue" is buffered instead of silently overwriting what they're reading.
+let awaitingAck = false;
+let bufferedPhaseEvent = null;
+let gateWaitingMessage = 'Waiting for the game to continue...';
+
+function gate(renderGatedScreen, waitingMessage) {
+  awaitingAck = true;
+  bufferedPhaseEvent = null;
+  gateWaitingMessage = waitingMessage || 'Waiting for the game to continue...';
+  renderGatedScreen(continueFromGate);
+}
+
+function continueFromGate() {
+  awaitingAck = false;
+  if (bufferedPhaseEvent) {
+    const next = bufferedPhaseEvent;
+    bufferedPhaseEvent = null;
+    next();
+  } else {
+    document.getElementById('app').innerHTML = `<div class="lobby"><p>${gateWaitingMessage}</p></div>`;
+  }
+}
+
+function dispatchPhaseEvent(renderFn) {
+  if (awaitingAck) {
+    bufferedPhaseEvent = renderFn;
+  } else {
+    renderFn();
+  }
 }
 
 let myPlayerIndex = -1;
@@ -219,52 +285,63 @@ function initGame() {
     }
   }
 
+  socket.on('room:joined', ({ you }) => {
+    if (you) myPlayerIndex = you.index;
+  });
+
   socket.on('room:state', (state) => {
     latestPlayers = state.players;
-    myPlayerIndex = state.players.findIndex((p) => p.name === localStorage.getItem('avalon:name'));
     if (state.phase === 'lobby') renderLobby(state);
   });
 
   socket.on('proposal:new', ({ leaderIndex, questNumber, teamSize, teamPlayerIndexes }) => {
-    renderVoting({ players: latestPlayers }, teamPlayerIndexes);
+    dispatchPhaseEvent(() => renderVoting({ players: latestPlayers }, teamPlayerIndexes));
   });
 
   socket.on('proposal:result', ({ approved, votes }) => {
     const summary = Object.entries(votes).map(([name, v]) => `${name}: ${v ? 'Approve' : 'Reject'}`).join(', ');
-    document.getElementById('app').innerHTML = `<div class="lobby"><p>${approved ? 'Approved' : 'Rejected'} — ${summary}</p></div>`;
+    gate((cont) => {
+      document.getElementById('app').innerHTML = `<div class="lobby"><p>${approved ? 'Approved' : 'Rejected'} — ${summary}</p><button id="continueResultBtn">Continue</button></div>`;
+      document.getElementById('continueResultBtn').addEventListener('click', cont);
+    }, 'Waiting for the next round...');
   });
 
   socket.on('proposal:rejected-next-leader', ({ leaderIndex, questNumber, teamSize }) => {
-    renderProposing({ players: latestPlayers }, leaderIndex, questNumber, teamSize);
+    dispatchPhaseEvent(() => renderProposing({ players: latestPlayers }, leaderIndex, questNumber, teamSize));
   });
 
   socket.on('role:yours', (role) => {
     myAlignment = role.alignment;
     myRolePayload = role;
-    renderRoleReveal(role);
+    gate((cont) => renderRoleReveal(role, cont), 'Waiting for the game to start...');
   });
 
   socket.on('assassin:phase-begin', () => {
-    renderAssassinPhase(myPlayerIndex, latestPlayers, myRolePayload);
+    dispatchPhaseEvent(() => renderAssassinPhase(myPlayerIndex, latestPlayers, myRolePayload));
   });
 
   socket.on('game:ended', (result) => {
     pendingEndResult = result;
-    tryRenderEndScreen();
+    dispatchPhaseEvent(tryRenderEndScreen);
   });
 
   socket.on('game:finalReveal', (finalReveal) => {
     pendingFinalReveal = finalReveal;
-    tryRenderEndScreen();
+    dispatchPhaseEvent(tryRenderEndScreen);
   });
 
   socket.on('quest:begin', ({ teamPlayerIndexes }) => {
-    currentTeamPlayerIndexes = teamPlayerIndexes;
-    renderQuesting(myPlayerIndex, teamPlayerIndexes);
+    dispatchPhaseEvent(() => {
+      currentTeamPlayerIndexes = teamPlayerIndexes;
+      renderQuesting(myPlayerIndex, teamPlayerIndexes);
+    });
   });
 
   socket.on('quest:result', ({ questNumber, success, failCount }) => {
-    document.getElementById('app').innerHTML = `<div class="lobby"><p>Quest ${questNumber}: ${success ? 'Success' : 'Fail'} (${failCount} fail card${failCount === 1 ? '' : 's'})</p></div>`;
+    gate((cont) => {
+      document.getElementById('app').innerHTML = `<div class="lobby"><p>Quest ${questNumber}: ${success ? 'Success' : 'Fail'} (${failCount} fail card${failCount === 1 ? '' : 's'})</p><button id="continueResultBtn">Continue</button></div>`;
+      document.getElementById('continueResultBtn').addEventListener('click', cont);
+    }, 'Waiting for the next round...');
   });
 
   socket.on('error:message', ({ message }) => {
