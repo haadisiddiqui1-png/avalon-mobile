@@ -24,6 +24,7 @@ function initHostSetup() {
   });
 
   socket.on('room:joined', ({ code, reconnectToken }) => {
+    localStorage.setItem('avalon:name', document.getElementById('hostName')?.value || document.getElementById('playerName')?.value || 'Player');
     localStorage.setItem('avalon:code', code);
     localStorage.setItem('avalon:token', reconnectToken);
     localStorage.setItem('avalon:isHost', 'true');
@@ -42,6 +43,7 @@ function initJoin() {
   });
 
   socket.on('room:joined', ({ code, reconnectToken }) => {
+    localStorage.setItem('avalon:name', document.getElementById('hostName')?.value || document.getElementById('playerName')?.value || 'Player');
     localStorage.setItem('avalon:code', code);
     localStorage.setItem('avalon:token', reconnectToken);
     localStorage.setItem('avalon:isHost', 'false');
@@ -97,6 +99,51 @@ function renderRoleReveal(role) {
   });
 }
 
+let myPlayerIndex = -1;
+let latestPlayers = [];
+
+function renderProposing(state, leaderIndex, questNumber, teamSize) {
+  const app = document.getElementById('app');
+  const isLeader = myPlayerIndex === leaderIndex;
+  if (!isLeader) {
+    app.innerHTML = `<div class="lobby"><p>${state.players[leaderIndex].name} is proposing a team of ${teamSize} for quest ${questNumber}...</p></div>`;
+    return;
+  }
+  const checkboxes = state.players.map((p, i) =>
+    `<label><input type="checkbox" class="teamPick" value="${i}"> ${p.name}</label>`).join('<br>');
+  app.innerHTML = `
+    <div class="lobby">
+      <h2>Propose a team of ${teamSize} (Quest ${questNumber})</h2>
+      ${checkboxes}
+      <button id="proposeBtn">Propose</button>
+    </div>
+  `;
+  document.getElementById('proposeBtn').addEventListener('click', () => {
+    const picked = Array.from(document.querySelectorAll('.teamPick:checked')).map((el) => Number(el.value));
+    if (picked.length !== teamSize) { alert(`Pick exactly ${teamSize} players.`); return; }
+    socket.emit('leader:propose', { code: localStorage.getItem('avalon:code'), teamPlayerIndexes: picked });
+  });
+}
+
+function renderVoting(state, teamPlayerIndexes) {
+  const app = document.getElementById('app');
+  const names = teamPlayerIndexes.map((i) => state.players[i].name).join(', ');
+  app.innerHTML = `
+    <div class="lobby">
+      <h2>Proposed team: ${names}</h2>
+      <button id="approveBtn">Approve</button>
+      <button id="rejectBtn">Reject</button>
+    </div>
+  `;
+  document.getElementById('approveBtn').addEventListener('click', () => submitVote(true));
+  document.getElementById('rejectBtn').addEventListener('click', () => submitVote(false));
+}
+
+function submitVote(approve) {
+  socket.emit('player:vote', { code: localStorage.getItem('avalon:code'), approve });
+  document.getElementById('app').innerHTML = '<div class="lobby"><p>Vote submitted. Waiting for others...</p></div>';
+}
+
 function initGame() {
   const code = localStorage.getItem('avalon:code');
   const token = localStorage.getItem('avalon:token');
@@ -105,7 +152,22 @@ function initGame() {
   socket.emit('player:reconnect', { code, reconnectToken: token });
 
   socket.on('room:state', (state) => {
+    latestPlayers = state.players;
+    myPlayerIndex = state.players.findIndex((p) => p.name === localStorage.getItem('avalon:name'));
     if (state.phase === 'lobby') renderLobby(state);
+  });
+
+  socket.on('proposal:new', ({ leaderIndex, questNumber, teamSize }) => {
+    renderProposing({ players: latestPlayers }, leaderIndex, questNumber, teamSize);
+  });
+
+  socket.on('proposal:result', ({ approved, votes }) => {
+    const summary = Object.entries(votes).map(([name, v]) => `${name}: ${v ? 'Approve' : 'Reject'}`).join(', ');
+    document.getElementById('app').innerHTML = `<div class="lobby"><p>${approved ? 'Approved' : 'Rejected'} — ${summary}</p></div>`;
+  });
+
+  socket.on('proposal:rejected-next-leader', () => {
+    // proposing screen re-renders on the next 'proposal:new' broadcast the new leader triggers
   });
 
   socket.on('role:yours', (role) => {

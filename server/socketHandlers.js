@@ -1,6 +1,7 @@
 // server/socketHandlers.js
 const { createRoom, joinRoom, getRoom, findPlayerByToken } = require('./rooms.js');
 const { validateOptionalRoles, assignRoles, computeKnowledge } = require('./roleConfig.js');
+const { tallyVotes, nextLeaderIndex, checkGameEnd } = require('./gameLogic.js');
 
 function broadcastState(io, room) {
   io.to(room.code).emit('room:state', {
@@ -80,6 +81,64 @@ module.exports = function registerSocketHandlers(io) {
         io.to(player.socketId).emit('role:yours', buildRolePayload(room, i, knowledge[i]));
       });
       broadcastState(io, room);
+    });
+
+    socket.on('leader:propose', ({ code, teamPlayerIndexes }) => {
+      const room = getRoom(code);
+      if (!room) return;
+      const questNumber = room.questResults.length + 1;
+      const requiredSize = room.questTeamSizes[questNumber - 1];
+      if (teamPlayerIndexes.length !== requiredSize) {
+        socket.emit('error:message', { message: `This quest needs exactly ${requiredSize} players.` });
+        return;
+      }
+      room.phase = 'voting';
+      room.currentProposal = { questNumber, teamPlayerIndexes, votes: {} };
+      io.to(code).emit('proposal:new', {
+        leaderIndex: room.currentLeaderIndex,
+        questNumber,
+        teamSize: requiredSize,
+        teamPlayerIndexes,
+      });
+    });
+
+    socket.on('player:vote', ({ code, approve }) => {
+      const room = getRoom(code);
+      if (!room || !room.currentProposal) return;
+      const voterIndex = room.players.findIndex((p) => p.socketId === socket.id);
+      if (voterIndex === -1 || voterIndex in room.currentProposal.votes) return; // ignore dupes
+      room.currentProposal.votes[voterIndex] = approve;
+
+      if (Object.keys(room.currentProposal.votes).length === room.players.length) {
+        const { approved } = tallyVotes(room.currentProposal.votes);
+        const votesByName = {};
+        room.players.forEach((p, i) => { votesByName[p.name] = room.currentProposal.votes[i]; });
+        io.to(code).emit('proposal:result', { approved, votes: votesByName });
+
+        if (approved) {
+          room.rejectCountThisRound = 0;
+          room.phase = 'questing';
+          io.to(code).emit('quest:begin', {
+            questNumber: room.currentProposal.questNumber,
+            teamPlayerIndexes: room.currentProposal.teamPlayerIndexes,
+          });
+        } else {
+          room.rejectCountThisRound += 1;
+          const gameEnd = checkGameEnd({
+            questResults: room.questResults,
+            rejectCountThisRound: room.rejectCountThisRound,
+          });
+          if (gameEnd.ended) {
+            room.phase = 'ended';
+            io.to(code).emit('game:ended', gameEnd);
+            return;
+          }
+          room.currentLeaderIndex = nextLeaderIndex(room.currentLeaderIndex, room.players.length);
+          room.currentProposal = null;
+          room.phase = 'proposing';
+          io.to(code).emit('proposal:rejected-next-leader', { leaderIndex: room.currentLeaderIndex });
+        }
+      }
     });
 
     socket.on('disconnect', () => {
