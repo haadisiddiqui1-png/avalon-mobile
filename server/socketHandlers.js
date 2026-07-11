@@ -95,6 +95,11 @@ module.exports = function registerSocketHandlers(io) {
     socket.on('leader:propose', ({ code, teamPlayerIndexes }) => {
       const room = getRoom(code);
       if (!room) return;
+      const requestingPlayer = room.players.find((p) => p.socketId === socket.id);
+      if (!requestingPlayer || room.players[room.currentLeaderIndex].id !== requestingPlayer.id) {
+        socket.emit('error:message', { message: 'Only the current leader can propose a team.' });
+        return;
+      }
       const questNumber = room.questResults.length + 1;
       const requiredSize = room.questTeamSizes[questNumber - 1];
       if (teamPlayerIndexes.length !== requiredSize) {
