@@ -215,12 +215,17 @@ function renderProposing(state, leaderIndex, questNumber, teamSize) {
       <h2>Propose a team of ${teamSize} (Quest ${questNumber})</h2>
       ${checkboxes}
       <button id="proposeBtn">Propose</button>
+      <button id="exitTurnBtn" class="exit-turn-button">Exit Game</button>
     </div>
   `;
   document.getElementById('proposeBtn').addEventListener('click', () => {
     const picked = Array.from(document.querySelectorAll('.teamPick:checked')).map((el) => Number(el.value));
     if (picked.length !== teamSize) { alert(`Pick exactly ${teamSize} players.`); return; }
     socket.emit('leader:propose', { code: localStorage.getItem('avalon:code'), teamPlayerIndexes: picked });
+  });
+  document.getElementById('exitTurnBtn').addEventListener('click', () => {
+    if (!confirm('Exit and pass leadership to the next player?')) return;
+    socket.emit('player:exitTurn', { code: localStorage.getItem('avalon:code') });
   });
 }
 
@@ -278,12 +283,17 @@ function renderAssassinPhase(myPlayerIndex, players, myRole) {
       <h2>Who is Merlin?</h2>
       ${options}
       <button id="guessBtn">Confirm Guess</button>
+      <button id="exitTurnBtn" class="exit-turn-button">Exit Game</button>
     </div>
   `;
   document.getElementById('guessBtn').addEventListener('click', () => {
     const picked = document.querySelector('input[name="guess"]:checked');
     if (!picked) { alert('Pick a player first.'); return; }
     socket.emit('assassin:guess', { code: localStorage.getItem('avalon:code'), guessedPlayerIndex: Number(picked.value) });
+  });
+  document.getElementById('exitTurnBtn').addEventListener('click', () => {
+    if (!confirm('Exit and let Good win the game?')) return;
+    socket.emit('player:exitTurn', { code: localStorage.getItem('avalon:code') });
   });
 }
 
@@ -382,8 +392,28 @@ function initGame() {
     }, 'Waiting for the next round...');
   });
 
-  socket.on('error:message', ({ message }) => {
-    alert(message);
-    window.location.href = '/';
+  socket.on('error:message', ({ message, fatal }) => {
+    if (fatal) {
+      alert(message);
+      window.location.href = '/';
+      return;
+    }
+    showInlineError(message);
   });
+}
+
+// Recoverable in-game errors (e.g. "not enough players to start", "wrong team size")
+// show as a dismissing banner instead of kicking the player back to the landing page.
+function showInlineError(message) {
+  let banner = document.getElementById('inGameError');
+  if (!banner) {
+    banner = document.createElement('div');
+    banner.id = 'inGameError';
+    banner.className = 'in-game-error-banner';
+    document.body.appendChild(banner);
+  }
+  banner.textContent = message;
+  banner.style.display = 'block';
+  clearTimeout(showInlineError._timer);
+  showInlineError._timer = setTimeout(() => { banner.style.display = 'none'; }, 4000);
 }

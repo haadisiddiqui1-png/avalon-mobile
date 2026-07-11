@@ -29,8 +29,4 @@ function checkGameEnd({ questResults, rejectCountThisRound }) {
   return { ended: false, winner: null, reason: null };
 }
 
-function scheduleGracePeriodSkip(callback, ms) {
-  return setTimeout(callback, ms);
-}
-
-module.exports = { tallyVotes, resolveQuest, nextLeaderIndex, checkGameEnd, scheduleGracePeriodSkip };
+module.exports = { tallyVotes, resolveQuest, nextLeaderIndex, checkGameEnd };
