@@ -42,3 +42,64 @@ test('invalid: unsupported player count', () => {
   assert.strictEqual(result.valid, false);
   assert.match(result.error, /player count/i);
 });
+
+const { assignRoles, computeKnowledge } = require('../server/roleConfig.js');
+
+test('assignRoles produces the right counts and always includes Merlin', () => {
+  const roles = assignRoles(10, { percival: true, mordred: true, morgana: true, oberon: true });
+  assert.strictEqual(roles.length, 10);
+  const good = roles.filter((r) => r.alignment === 'good');
+  const evil = roles.filter((r) => r.alignment === 'evil');
+  assert.strictEqual(good.length, 6);
+  assert.strictEqual(evil.length, 4);
+  assert.strictEqual(roles.filter((r) => r.role === 'merlin').length, 1);
+  assert.strictEqual(roles.filter((r) => r.role === 'percival').length, 1);
+  assert.strictEqual(roles.filter((r) => r.role === 'mordred').length, 1);
+  assert.strictEqual(roles.filter((r) => r.role === 'morgana').length, 1);
+  assert.strictEqual(roles.filter((r) => r.role === 'oberon').length, 1);
+  assert.strictEqual(roles.filter((r) => r.role === 'assassin').length, 1);
+});
+
+test('assignRoles with no optional evil roles gives a minion the assassin duty', () => {
+  const roles = assignRoles(5, { percival: false, mordred: false, morgana: false, oberon: false });
+  assert.strictEqual(roles.filter((r) => r.role === 'assassin').length, 0);
+  assert.strictEqual(roles.filter((r) => r.assassinDuty).length, 1);
+  assert.strictEqual(roles.find((r) => r.assassinDuty).alignment, 'evil');
+});
+
+test('computeKnowledge: Merlin sees Evil except Mordred', () => {
+  const roles = [
+    { role: 'merlin', alignment: 'good' },
+    { role: 'mordred', alignment: 'evil' },
+    { role: 'minion', alignment: 'evil' },
+    { role: 'servant', alignment: 'good' },
+    { role: 'servant', alignment: 'good' },
+  ];
+  const knowledge = computeKnowledge(roles);
+  assert.deepStrictEqual(knowledge[0].seesPlayerIndexes.sort(), [2]);
+});
+
+test('computeKnowledge: Percival sees Merlin and Morgana together, ambiguously', () => {
+  const roles = [
+    { role: 'merlin', alignment: 'good' },
+    { role: 'percival', alignment: 'good' },
+    { role: 'morgana', alignment: 'evil' },
+    { role: 'servant', alignment: 'good' },
+    { role: 'minion', alignment: 'evil' },
+  ];
+  const knowledge = computeKnowledge(roles);
+  assert.deepStrictEqual(knowledge[1].seesAsAmbiguous.sort(), [0, 2]);
+});
+
+test('computeKnowledge: Oberon sees no evil, and no evil sees Oberon', () => {
+  const roles = [
+    { role: 'merlin', alignment: 'good' },
+    { role: 'oberon', alignment: 'evil' },
+    { role: 'minion', alignment: 'evil' },
+    { role: 'servant', alignment: 'good' },
+    { role: 'servant', alignment: 'good' },
+  ];
+  const knowledge = computeKnowledge(roles);
+  assert.deepStrictEqual(knowledge[1].seesPlayerIndexes, []);
+  assert.deepStrictEqual(knowledge[2].seesPlayerIndexes, []);
+});

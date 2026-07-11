@@ -34,4 +34,77 @@ function validateOptionalRoles(playerCount, optionalRoles) {
   return { valid: true, error: null };
 }
 
-module.exports = { PLAYER_COUNT_TABLE, validateOptionalRoles };
+function shuffle(array) {
+  const copy = array.slice();
+  for (let i = copy.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [copy[i], copy[j]] = [copy[j], copy[i]];
+  }
+  return copy;
+}
+
+function assignRoles(playerCount, optionalRoles) {
+  const config = PLAYER_COUNT_TABLE[playerCount];
+  const roleList = [];
+
+  // Good side
+  roleList.push({ role: 'merlin', alignment: 'good', assassinDuty: false });
+  if (optionalRoles.percival) {
+    roleList.push({ role: 'percival', alignment: 'good', assassinDuty: false });
+  }
+  while (roleList.filter((r) => r.alignment === 'good').length < config.good) {
+    roleList.push({ role: 'servant', alignment: 'good', assassinDuty: false });
+  }
+
+  // Evil side
+  const evilSpecials = [];
+  if (optionalRoles.mordred) evilSpecials.push('mordred');
+  if (optionalRoles.morgana) evilSpecials.push('morgana');
+  if (optionalRoles.oberon) evilSpecials.push('oberon');
+  if (evilSpecials.length > 0) evilSpecials.push('assassin');
+
+  evilSpecials.forEach((role) => roleList.push({ role, alignment: 'evil', assassinDuty: false }));
+  while (roleList.filter((r) => r.alignment === 'evil').length < config.evil) {
+    roleList.push({ role: 'minion', alignment: 'evil', assassinDuty: false });
+  }
+
+  // If no dedicated Assassin, a random Minion carries the end-game guess duty.
+  if (evilSpecials.length === 0) {
+    const minions = roleList.filter((r) => r.role === 'minion');
+    const chosen = minions[Math.floor(Math.random() * minions.length)];
+    chosen.assassinDuty = true;
+  }
+
+  return shuffle(roleList);
+}
+
+function computeKnowledge(roles) {
+  return roles.map((viewer, viewerIndex) => {
+    const seesPlayerIndexes = [];
+    const seesAsAmbiguous = [];
+
+    if (viewer.role === 'merlin') {
+      roles.forEach((other, i) => {
+        if (other.alignment === 'evil' && other.role !== 'mordred') seesPlayerIndexes.push(i);
+      });
+    }
+
+    if (viewer.role === 'percival') {
+      roles.forEach((other, i) => {
+        if (other.role === 'merlin' || other.role === 'morgana') seesAsAmbiguous.push(i);
+      });
+    }
+
+    if (viewer.alignment === 'evil' && viewer.role !== 'oberon') {
+      roles.forEach((other, i) => {
+        if (i !== viewerIndex && other.alignment === 'evil' && other.role !== 'oberon') {
+          seesPlayerIndexes.push(i);
+        }
+      });
+    }
+
+    return { seesPlayerIndexes, seesAsAmbiguous };
+  });
+}
+
+module.exports = { PLAYER_COUNT_TABLE, validateOptionalRoles, assignRoles, computeKnowledge };
