@@ -15,7 +15,13 @@ function startProposingGraceTimer(io, code) {
     const leader = currentRoom.players[currentRoom.currentLeaderIndex];
     if (leader.connected) return; // leader is fine, just slow — don't force-skip a connected player
     currentRoom.currentLeaderIndex = nextLeaderIndex(currentRoom.currentLeaderIndex, currentRoom.players.length);
-    io.to(code).emit('proposal:rejected-next-leader', { leaderIndex: currentRoom.currentLeaderIndex });
+    const nextQuestNumber = currentRoom.questResults.length + 1;
+    const nextTeamSize = currentRoom.questTeamSizes[nextQuestNumber - 1];
+    io.to(code).emit('proposal:rejected-next-leader', {
+      leaderIndex: currentRoom.currentLeaderIndex,
+      questNumber: nextQuestNumber,
+      teamSize: nextTeamSize,
+    });
   }, GRACE_PERIOD_MS));
 }
 
