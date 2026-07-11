@@ -211,6 +211,13 @@ function initGame() {
   let currentTeamPlayerIndexes = [];
   let myRolePayload = null;
   let pendingEndResult = null;
+  let pendingFinalReveal = null;
+
+  function tryRenderEndScreen() {
+    if (pendingEndResult && pendingFinalReveal) {
+      renderEndScreen(pendingEndResult, pendingFinalReveal);
+    }
+  }
 
   socket.on('room:state', (state) => {
     latestPlayers = state.players;
@@ -243,10 +250,12 @@ function initGame() {
 
   socket.on('game:ended', (result) => {
     pendingEndResult = result;
+    tryRenderEndScreen();
   });
 
   socket.on('game:finalReveal', (finalReveal) => {
-    renderEndScreen(pendingEndResult, finalReveal);
+    pendingFinalReveal = finalReveal;
+    tryRenderEndScreen();
   });
 
   socket.on('quest:begin', ({ teamPlayerIndexes }) => {
