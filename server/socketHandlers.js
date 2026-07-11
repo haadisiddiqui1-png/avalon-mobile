@@ -1,7 +1,7 @@
 // server/socketHandlers.js
 const { createRoom, joinRoom, getRoom, findPlayerByToken } = require('./rooms.js');
 const { validateOptionalRoles, assignRoles, computeKnowledge } = require('./roleConfig.js');
-const { tallyVotes, nextLeaderIndex, checkGameEnd } = require('./gameLogic.js');
+const { tallyVotes, nextLeaderIndex, checkGameEnd, resolveQuest } = require('./gameLogic.js');
 
 function broadcastState(io, room) {
   io.to(room.code).emit('room:state', {
@@ -158,6 +158,56 @@ module.exports = function registerSocketHandlers(io) {
             teamSize: nextTeamSize,
           });
         }
+      }
+    });
+
+    socket.on('quest:submitCard', ({ code, fail }) => {
+      const room = getRoom(code);
+      if (!room || room.phase !== 'questing' || !room.currentProposal) return;
+      const playerIndex = room.players.findIndex((p) => p.socketId === socket.id);
+      if (!room.currentProposal.teamPlayerIndexes.includes(playerIndex)) return;
+
+      const player = room.players[playerIndex];
+      if (player.role.alignment === 'good' && fail) return; // Good can never submit Fail, even if asked to.
+
+      room.currentProposal.cards = room.currentProposal.cards || {};
+      if (playerIndex in room.currentProposal.cards) return; // ignore duplicate submits
+      room.currentProposal.cards[playerIndex] = fail;
+
+      const teamSize = room.currentProposal.teamPlayerIndexes.length;
+      if (Object.keys(room.currentProposal.cards).length === teamSize) {
+        const questNumber = room.currentProposal.questNumber;
+        const config = require('./roleConfig.js').PLAYER_COUNT_TABLE[room.settings.playerCount];
+        const cardsArray = Object.values(room.currentProposal.cards);
+        const { success, failCount } = resolveQuest(cardsArray, questNumber, config.twoFailQuest);
+
+        room.questResults.push(success);
+        io.to(code).emit('quest:result', { questNumber, success, failCount });
+
+        const gameEnd = checkGameEnd({ questResults: room.questResults, rejectCountThisRound: 0 });
+        if (gameEnd.ended) {
+          room.phase = 'ended';
+          io.to(code).emit('game:ended', gameEnd);
+          return;
+        }
+
+        const successCount = room.questResults.filter((r) => r === true).length;
+        if (successCount >= 3) {
+          room.phase = 'assassin';
+          io.to(code).emit('assassin:phase-begin', {});
+          return;
+        }
+
+        room.currentLeaderIndex = nextLeaderIndex(room.currentLeaderIndex, room.players.length);
+        room.currentProposal = null;
+        room.phase = 'proposing';
+        const nextQuestNumber = room.questResults.length + 1;
+        const nextTeamSize = room.questTeamSizes[nextQuestNumber - 1];
+        io.to(code).emit('proposal:rejected-next-leader', {
+          leaderIndex: room.currentLeaderIndex,
+          questNumber: nextQuestNumber,
+          teamSize: nextTeamSize,
+        });
       }
     });
 

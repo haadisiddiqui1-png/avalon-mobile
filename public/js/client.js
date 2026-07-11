@@ -101,6 +101,7 @@ function renderRoleReveal(role) {
 
 let myPlayerIndex = -1;
 let latestPlayers = [];
+let myAlignment = null; // set in the role:yours handler
 
 function renderProposing(state, leaderIndex, questNumber, teamSize) {
   const app = document.getElementById('app');
@@ -144,12 +145,36 @@ function submitVote(approve) {
   document.getElementById('app').innerHTML = '<div class="lobby"><p>Vote submitted. Waiting for others...</p></div>';
 }
 
+function renderQuesting(myPlayerIndex, teamPlayerIndexes) {
+  const app = document.getElementById('app');
+  if (!teamPlayerIndexes.includes(myPlayerIndex)) {
+    app.innerHTML = '<div class="lobby"><p>Waiting for the quest team to submit their cards...</p></div>';
+    return;
+  }
+  app.innerHTML = `
+    <div class="lobby">
+      <h2>Submit your quest card</h2>
+      <button id="successBtn">Success</button>
+      <button id="failBtn" ${myAlignment === 'good' ? 'disabled' : ''}>Fail</button>
+    </div>
+  `;
+  document.getElementById('successBtn').addEventListener('click', () => submitCard(false));
+  document.getElementById('failBtn').addEventListener('click', () => submitCard(true));
+}
+
+function submitCard(fail) {
+  socket.emit('quest:submitCard', { code: localStorage.getItem('avalon:code'), fail });
+  document.getElementById('app').innerHTML = '<div class="lobby"><p>Card submitted. Waiting for the rest of the team...</p></div>';
+}
+
 function initGame() {
   const code = localStorage.getItem('avalon:code');
   const token = localStorage.getItem('avalon:token');
   if (!code || !token) { window.location.href = '/'; return; }
 
   socket.emit('player:reconnect', { code, reconnectToken: token });
+
+  let currentTeamPlayerIndexes = [];
 
   socket.on('room:state', (state) => {
     latestPlayers = state.players;
@@ -171,7 +196,17 @@ function initGame() {
   });
 
   socket.on('role:yours', (role) => {
+    myAlignment = role.alignment;
     renderRoleReveal(role);
+  });
+
+  socket.on('quest:begin', ({ teamPlayerIndexes }) => {
+    currentTeamPlayerIndexes = teamPlayerIndexes;
+    renderQuesting(myPlayerIndex, teamPlayerIndexes);
+  });
+
+  socket.on('quest:result', ({ questNumber, success, failCount }) => {
+    document.getElementById('app').innerHTML = `<div class="lobby"><p>Quest ${questNumber}: ${success ? 'Success' : 'Fail'} (${failCount} fail card${failCount === 1 ? '' : 's'})</p></div>`;
   });
 
   socket.on('error:message', ({ message }) => {
