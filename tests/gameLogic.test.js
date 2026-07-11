@@ -1,6 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert');
-const { tallyVotes, resolveQuest, nextLeaderIndex, checkGameEnd } = require('../server/gameLogic.js');
+const { tallyVotes, resolveQuest, nextLeaderIndex, checkGameEnd, scheduleGracePeriodSkip } = require('../server/gameLogic.js');
 
 test('tallyVotes: majority approve passes', () => {
   assert.deepStrictEqual(tallyVotes({ 0: true, 1: true, 2: false }), { approved: true });
@@ -49,4 +49,18 @@ test('checkGameEnd: three quest successes is not decided yet (Assassin phase pen
 test('checkGameEnd: game still in progress', () => {
   const result = checkGameEnd({ questResults: [true, false], rejectCountThisRound: 2 });
   assert.deepStrictEqual(result, { ended: false, winner: null, reason: null });
+});
+
+test('scheduleGracePeriodSkip calls back after the given delay', (t, done) => {
+  let called = false;
+  const handle = scheduleGracePeriodSkip(() => { called = true; done(); }, 10);
+  assert.strictEqual(called, false); // hasn't fired yet, synchronously
+  assert.ok(handle); // returns a cancellable handle
+});
+
+test('scheduleGracePeriodSkip can be cancelled before it fires', () => {
+  let called = false;
+  const handle = scheduleGracePeriodSkip(() => { called = true; }, 10);
+  clearTimeout(handle);
+  assert.strictEqual(called, false);
 });
