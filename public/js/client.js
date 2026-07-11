@@ -10,10 +10,15 @@ function readOptionalRoles() {
   };
 }
 
+const EVIL_COUNT_BY_PLAYERS = { 5: 2, 6: 2, 7: 3, 8: 3, 9: 3, 10: 4, 11: 4, 12: 4, 13: 4, 14: 5 };
+
 function initHostSetup() {
   const slider = document.getElementById('playerCount');
   const countLabel = document.getElementById('countLabel');
-  slider.addEventListener('input', () => { countLabel.textContent = slider.value; });
+  const evilCountLabel = document.getElementById('evilCountLabel');
+  const updateEvilCount = () => { evilCountLabel.textContent = EVIL_COUNT_BY_PLAYERS[Number(slider.value)]; };
+  slider.addEventListener('input', () => { countLabel.textContent = slider.value; updateEvilCount(); });
+  updateEvilCount();
 
   document.getElementById('createBtn').addEventListener('click', () => {
     socket.emit('host:create', {
