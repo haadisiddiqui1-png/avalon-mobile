@@ -66,6 +66,10 @@ module.exports = function registerSocketHandlers(io) {
     socket.on('host:start', ({ code }) => {
       const room = getRoom(code);
       if (!room || room.hostId !== room.players.find((p) => p.socketId === socket.id)?.id) return;
+      if (room.players.length !== room.settings.playerCount) {
+        socket.emit('error:message', { message: `Need ${room.settings.playerCount} players to start (${room.players.length} have joined).` });
+        return;
+      }
       const assignedRoles = assignRoles(room.settings.playerCount, room.settings.optionalRoles);
       room.players.forEach((player, i) => { player.role = assignedRoles[i]; });
       room.questTeamSizes = require('./roleConfig.js').PLAYER_COUNT_TABLE[room.settings.playerCount].quests;

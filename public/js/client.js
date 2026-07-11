@@ -26,6 +26,7 @@ function initHostSetup() {
   socket.on('room:joined', ({ code, reconnectToken }) => {
     localStorage.setItem('avalon:code', code);
     localStorage.setItem('avalon:token', reconnectToken);
+    localStorage.setItem('avalon:isHost', 'true');
     window.location.href = '/game.html';
   });
 
@@ -43,6 +44,7 @@ function initJoin() {
   socket.on('room:joined', ({ code, reconnectToken }) => {
     localStorage.setItem('avalon:code', code);
     localStorage.setItem('avalon:token', reconnectToken);
+    localStorage.setItem('avalon:isHost', 'false');
     window.location.href = '/game.html';
   });
 
@@ -54,16 +56,22 @@ function initJoin() {
 function renderLobby(state) {
   const app = document.getElementById('app');
   const rows = state.players.map((p) => `<li>${p.name} ${p.connected ? '' : '(disconnected)'}</li>`).join('');
+  const isHost = localStorage.getItem('avalon:isHost') === 'true';
+  const startControl = isHost
+    ? '<button id="startBtn">Start Game</button>'
+    : '<p>Waiting for the host to start...</p>';
   app.innerHTML = `
     <div class="lobby">
       <h1>Room ${localStorage.getItem('avalon:code')}</h1>
       <ul>${rows}</ul>
-      <button id="startBtn">Start Game</button>
+      ${startControl}
     </div>
   `;
-  document.getElementById('startBtn').addEventListener('click', () => {
-    socket.emit('host:start', { code: localStorage.getItem('avalon:code') });
-  });
+  if (isHost) {
+    document.getElementById('startBtn').addEventListener('click', () => {
+      socket.emit('host:start', { code: localStorage.getItem('avalon:code') });
+    });
+  }
 }
 
 function renderRoleReveal(role) {
