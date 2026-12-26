@@ -60,11 +60,13 @@ test('assignRoles produces the right counts and always includes Merlin', () => {
   assert.strictEqual(roles.filter((r) => r.role === 'assassin').length, 1);
 });
 
-test('assignRoles with no optional evil roles gives a minion the assassin duty', () => {
-  const roles = assignRoles(5, { percival: false, mordred: false, morgana: false, oberon: false });
-  assert.strictEqual(roles.filter((r) => r.role === 'assassin').length, 0);
-  assert.strictEqual(roles.filter((r) => r.assassinDuty).length, 1);
-  assert.strictEqual(roles.find((r) => r.assassinDuty).alignment, 'evil');
+test('the Assassin is in every game, even with no optional roles', () => {
+  for (let count = 5; count <= 14; count++) {
+    const roles = assignRoles(count, {});
+    assert.strictEqual(roles.length, count);
+    assert.strictEqual(roles.filter((r) => r.role === 'assassin').length, 1);
+    assert.strictEqual(roles.filter((r) => r.alignment === 'evil').length, PLAYER_COUNT_TABLE[count].evil);
+  }
 });
 
 test('computeKnowledge: Merlin sees Evil except Mordred', () => {

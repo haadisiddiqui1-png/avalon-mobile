@@ -1,326 +1,239 @@
-// server/socketHandlers.js
-const { createRoom, joinRoom, getRoom, findPlayerByToken } = require('./rooms.js');
-const { validateOptionalRoles, assignRoles, computeKnowledge } = require('./roleConfig.js');
-const { tallyVotes, nextLeaderIndex, checkGameEnd, resolveQuest } = require('./gameLogic.js');
+const { OFFLINE_GRACE_MS, addPlayer, removePlayer, actingHost, act, viewFor } = require('./game.js');
 
-function broadcastState(io, room) {
-  io.to(room.code).emit('room:state', {
-    phase: room.phase,
-    players: room.players.map((p) => ({ name: p.name, connected: p.connected })),
-  });
+const RESTORE_SETTLE_MS = 2000;
+const TOKEN = /^[A-Za-z0-9-]{20,64}$/;
+
+function cleanName(value) {
+  if (typeof value !== 'string') return '';
+  return Array.from(value.replace(/[\p{C}\s]+/gu, ' ').trim()).slice(0, 20).join('').trim();
 }
+const cleanCode = (value) => (typeof value === 'string' ? value.trim().toUpperCase().slice(0, 5) : '');
 
-module.exports = function registerSocketHandlers(io) {
-  io.on('connection', (socket) => {
-    socket.on('host:create', ({ hostName, playerCount, optionalRoles }) => {
-      const validation = validateOptionalRoles(playerCount, optionalRoles);
-      if (!validation.valid) {
-        socket.emit('error:message', { message: validation.error });
-        return;
+module.exports = function registerSocketHandlers(io, store, backup) {
+  const claims = new Map(); // `${code}:${playerId}` -> { socketId, token, name }
+
+  const socketOf = (player) => (player.socketId ? io.sockets.sockets.get(player.socketId) : undefined);
+  const claimsFor = (room) => room.players
+    .filter((p) => claims.has(`${room.code}:${p.id}`))
+    .map((p) => ({ playerId: p.id, name: p.name }));
+
+  function broadcast(room) {
+    const copy = backup.seal(room);
+    const now = Date.now();
+    for (const player of room.players) {
+      const socket = socketOf(player);
+      if (!socket) continue;
+      const view = viewFor(room, player, now);
+      if (view.isHost) view.claims = claimsFor(room);
+      socket.emit('state', view, copy);
+    }
+  }
+
+  function detach(player) {
+    player.connected = false;
+    player.offlineSince = Date.now();
+    player.socketId = null;
+  }
+
+  function current(socket) {
+    const { code, playerId } = socket.data;
+    const room = code && store.get(code);
+    const player = room && room.players.find((p) => p.id === playerId);
+    return player && player.socketId === socket.id ? { room, player } : null;
+  }
+
+  function dropFromSeat(socket) {
+    const seat = current(socket);
+    if (!seat) return;
+    detach(seat.player);
+    broadcast(seat.room);
+  }
+
+  function attach(socket, room, player) {
+    const already = current(socket);
+    if (already && already.player !== player) dropFromSeat(socket);
+    const old = socketOf(player);
+    if (old && old !== socket) {
+      old.data = {};
+      old.emit('replaced');
+      old.disconnect();
+    }
+    player.socketId = socket.id;
+    player.connected = true;
+    player.left = false;
+    socket.data = { ...socket.data, code: room.code, playerId: player.id };
+    broadcast(room);
+    return { ok: true, code: room.code };
+  }
+
+  function clearClaim(socket) {
+    const key = socket.data.claim;
+    if (!key) return;
+    socket.data.claim = null;
+    if (claims.get(key)?.socketId !== socket.id) return;
+    claims.delete(key);
+    const room = store.get(key.split(':')[0]);
+    if (room) broadcast(room);
+  }
+
+  const handlers = {
+    // The phone picks its own secret token, so repeating a create or join gives back the same seat.
+    create(socket, { name, token }) {
+      name = cleanName(name);
+      if (!name) return { error: 'Enter your name.' };
+      if (!TOKEN.test(token)) return { error: 'Something went wrong. Reload the page.' };
+      const room = store.findByHostToken(token) || store.create(name, token);
+      if (!room) return { error: 'The server is full right now. Try again later.' };
+      return attach(socket, room, room.players.find((p) => p.token === token));
+    },
+
+    join(socket, { code, name, token }) {
+      code = cleanCode(code);
+      name = cleanName(name);
+      if (!name) return { error: 'Enter your name.' };
+      if (!TOKEN.test(token)) return { error: 'Something went wrong. Reload the page.' };
+      const room = store.get(code);
+      if (!room) return { error: `No game found with code ${code || '(blank)'}. Check it with the host.` };
+      const mine = room.players.find((p) => p.token === token);
+      if (mine) return attach(socket, room, mine);
+      const result = addPlayer(room, name, token);
+      return result.error ? result : attach(socket, room, result.player);
+    },
+
+    resume(socket, { code, token, version, copy }) {
+      code = cleanCode(code);
+      let room = store.get(code);
+      if (backup.enabled && (!room || room.version < version)) {
+        if (typeof copy !== 'string') return { needCopy: true };
+        const restored = backup.open(copy);
+        if (restored && restored.code === code && restored.players.some((p) => p.token === token)) {
+          room = store.restore(restored) || room;
+        }
       }
-      const { code, room } = createRoom(hostName, { playerCount, optionalRoles });
-      room.players[0].socketId = socket.id;
-      room.players[0].connected = true;
-      socket.join(code);
-      socket.data.code = code;
-      socket.data.reconnectToken = room.players[0].reconnectToken;
-      socket.emit('room:joined', { code, reconnectToken: room.players[0].reconnectToken, you: { index: 0 } });
-      broadcastState(io, room);
-    });
+      const player = room && room.players.find((p) => p.token === token);
+      if (!player) return { gone: true, error: room ? 'You are no longer in that game.' : 'That game has ended.' };
+      return attach(socket, room, player);
+    },
 
-    socket.on('player:join', ({ code, name }) => {
-      const { player, error } = joinRoom(code, name);
-      if (error) {
-        socket.emit('error:message', { message: error });
-        return;
+    // Someone lost their phone or browser mid-game. The host confirms it is really them.
+    claim(socket, { code, name, token }) {
+      const room = store.get(cleanCode(code));
+      name = cleanName(name).toLocaleLowerCase();
+      const player = room && room.players.find((p) => p.name.toLocaleLowerCase() === name);
+      if (!player || player.connected || !TOKEN.test(token)) return { error: 'That seat is not free.' };
+      if (current(socket)) return { error: 'You are already in a game.' };
+      clearClaim(socket);
+      const key = `${room.code}:${player.id}`;
+      const previous = claims.get(key);
+      if (previous) io.to(previous.socketId).emit('claim:denied');
+      claims.set(key, { socketId: socket.id, token });
+      socket.data.claim = key;
+      broadcast(room);
+      return { ok: true };
+    },
+
+    answerClaim(socket, { playerId, allow }) {
+      const seat = current(socket);
+      if (!seat || actingHost(seat.room) !== seat.player) return { error: 'Only the host can do that.' };
+      const key = `${seat.room.code}:${playerId}`;
+      const claim = claims.get(key);
+      const player = seat.room.players.find((p) => p.id === playerId);
+      claims.delete(key);
+      const claimant = claim && io.sockets.sockets.get(claim.socketId);
+      if (claimant) claimant.data.claim = null;
+      if (allow === true && claimant && player && !player.connected) {
+        player.token = claim.token;
+        seat.room.version++;
+        claimant.emit('claim:approved');
+        attach(claimant, seat.room, player);
+      } else {
+        if (claimant) claimant.emit('claim:denied');
+        broadcast(seat.room);
       }
-      player.socketId = socket.id;
-      player.connected = true;
-      socket.join(code);
-      socket.data.code = code;
-      socket.data.reconnectToken = player.reconnectToken;
-      const room = getRoom(code);
-      const index = room.players.indexOf(player);
-      socket.emit('room:joined', { code, reconnectToken: player.reconnectToken, you: { index } });
-      broadcastState(io, room);
-    });
+      return { ok: true };
+    },
 
-    socket.on('player:reconnect', ({ code, reconnectToken }) => {
-      const room = getRoom(code);
-      const player = findPlayerByToken(code, reconnectToken);
-      if (!room || !player) {
-        socket.emit('error:message', { message: 'Could not reconnect to that game.', fatal: true });
-        return;
+    act(socket, action) {
+      const seat = current(socket);
+      if (!seat) return { resync: true, error: 'Reconnecting. Try again in a second.' };
+      const { room, player } = seat;
+      // After a restart, give every phone a moment to hand over its copy so the newest one wins.
+      if (room.restoredAt && Date.now() - room.restoredAt < RESTORE_SETTLE_MS) {
+        return { error: 'Restoring the game. Try again in a second.' };
       }
-      player.socketId = socket.id;
-      player.connected = true;
-      socket.join(code);
-      socket.data.code = code;
-      socket.data.reconnectToken = reconnectToken;
-      const index = room.players.indexOf(player);
-      socket.emit('room:joined', { code, reconnectToken, you: { index } });
-      // room:state must reach this socket before any phase-specific re-emit below —
-      // the client's phase renderers read the player list room:state populates.
-      broadcastState(io, room);
-      if (player.role) {
-        const knowledge = computeKnowledge(room.players.map((p) => p.role));
-        socket.emit('role:yours', buildRolePayload(room, index, knowledge[index], true));
-      }
-      reemitCurrentPhase(io, socket, room);
-    });
-
-    socket.on('host:start', ({ code }) => {
-      const room = getRoom(code);
-      if (!room || room.hostId !== room.players.find((p) => p.socketId === socket.id)?.id) return;
-      if (room.players.length !== room.settings.playerCount) {
-        socket.emit('error:message', { message: `Need ${room.settings.playerCount} players to start (${room.players.length} have joined).` });
-        return;
-      }
-      const assignedRoles = assignRoles(room.settings.playerCount, room.settings.optionalRoles);
-      room.players.forEach((player, i) => { player.role = assignedRoles[i]; });
-      room.questTeamSizes = require('./roleConfig.js').PLAYER_COUNT_TABLE[room.settings.playerCount].quests;
-      room.phase = 'roles';
-
-      const knowledge = computeKnowledge(room.players.map((p) => p.role));
-      room.players.forEach((player, i) => {
-        io.to(player.socketId).emit('role:yours', buildRolePayload(room, i, knowledge[i]));
-      });
-      broadcastState(io, room);
-
-      room.phase = 'proposing';
-      const firstQuestNumber = room.questResults.length + 1;
-      const firstTeamSize = room.questTeamSizes[firstQuestNumber - 1];
-      io.to(code).emit('proposal:rejected-next-leader', {
-        leaderIndex: room.currentLeaderIndex,
-        questNumber: firstQuestNumber,
-        teamSize: firstTeamSize,
-      });
-    });
-
-    socket.on('leader:propose', ({ code, teamPlayerIndexes }) => {
-      const room = getRoom(code);
-      if (!room) return;
-      const requestingPlayer = room.players.find((p) => p.socketId === socket.id);
-      if (!requestingPlayer || room.players[room.currentLeaderIndex].id !== requestingPlayer.id) {
-        socket.emit('error:message', { message: 'Only the current leader can propose a team.' });
-        return;
-      }
-      const questNumber = room.questResults.length + 1;
-      const requiredSize = room.questTeamSizes[questNumber - 1];
-      if (teamPlayerIndexes.length !== requiredSize) {
-        socket.emit('error:message', { message: `This quest needs exactly ${requiredSize} players.` });
-        return;
-      }
-      room.phase = 'voting';
-      room.currentProposal = { questNumber, teamPlayerIndexes, votes: {} };
-      io.to(code).emit('proposal:new', {
-        leaderIndex: room.currentLeaderIndex,
-        questNumber,
-        teamSize: requiredSize,
-        teamPlayerIndexes,
-      });
-    });
-
-    socket.on('player:vote', ({ code, approve }) => {
-      const room = getRoom(code);
-      if (!room || !room.currentProposal) return;
-      const voterIndex = room.players.findIndex((p) => p.socketId === socket.id);
-      if (voterIndex === -1 || voterIndex in room.currentProposal.votes) return; // ignore dupes
-      room.currentProposal.votes[voterIndex] = approve;
-
-      if (Object.keys(room.currentProposal.votes).length === room.players.length) {
-        const { approved } = tallyVotes(room.currentProposal.votes);
-        const votesByName = {};
-        room.players.forEach((p, i) => { votesByName[p.name] = room.currentProposal.votes[i]; });
-        io.to(code).emit('proposal:result', { approved, votes: votesByName });
-
-        if (approved) {
-          room.rejectCountThisRound = 0;
-          room.phase = 'questing';
-          io.to(code).emit('quest:begin', {
-            questNumber: room.currentProposal.questNumber,
-            teamPlayerIndexes: room.currentProposal.teamPlayerIndexes,
-          });
-        } else {
-          room.rejectCountThisRound += 1;
-          const gameEnd = checkGameEnd({
-            questResults: room.questResults,
-            rejectCountThisRound: room.rejectCountThisRound,
-          });
-          if (gameEnd.ended) {
-            room.phase = 'ended';
-            io.to(code).emit('game:ended', gameEnd);
-            emitFinalReveal(io, room);
-            return;
+      const before = room.players;
+      const result = act(room, player, action);
+      if (result.ok) {
+        for (const gone of before.filter((p) => !room.players.includes(p))) {
+          const goneSocket = socketOf(gone);
+          if (goneSocket) {
+            goneSocket.data = {};
+            goneSocket.emit('removed');
           }
-          room.currentLeaderIndex = nextLeaderIndex(room.currentLeaderIndex, room.players.length);
-          room.currentProposal = null;
-          room.phase = 'proposing';
-          const nextQuestNumber = room.questResults.length + 1;
-          const nextTeamSize = room.questTeamSizes[nextQuestNumber - 1];
-          io.to(code).emit('proposal:rejected-next-leader', {
-            leaderIndex: room.currentLeaderIndex,
-            questNumber: nextQuestNumber,
-            teamSize: nextTeamSize,
-          });
         }
+        broadcast(room);
       }
-    });
+      return result;
+    },
 
-    socket.on('quest:submitCard', ({ code, fail }) => {
-      const room = getRoom(code);
-      if (!room || room.phase !== 'questing' || !room.currentProposal) return;
-      const playerIndex = room.players.findIndex((p) => p.socketId === socket.id);
-      if (!room.currentProposal.teamPlayerIndexes.includes(playerIndex)) return;
-
-      const player = room.players[playerIndex];
-      if (player.role.alignment === 'good' && fail) return; // Good can never submit Fail, even if asked to.
-
-      room.currentProposal.cards = room.currentProposal.cards || {};
-      if (playerIndex in room.currentProposal.cards) return; // ignore duplicate submits
-      room.currentProposal.cards[playerIndex] = fail;
-
-      const teamSize = room.currentProposal.teamPlayerIndexes.length;
-      if (Object.keys(room.currentProposal.cards).length === teamSize) {
-        const questNumber = room.currentProposal.questNumber;
-        const config = require('./roleConfig.js').PLAYER_COUNT_TABLE[room.settings.playerCount];
-        const cardsArray = Object.values(room.currentProposal.cards);
-        const { success, failCount } = resolveQuest(cardsArray, questNumber, config.twoFailQuest);
-
-        room.questResults.push(success);
-        io.to(code).emit('quest:result', { questNumber, success, failCount });
-
-        const gameEnd = checkGameEnd({ questResults: room.questResults, rejectCountThisRound: 0 });
-        if (gameEnd.ended) {
-          room.phase = 'ended';
-          io.to(code).emit('game:ended', gameEnd);
-          emitFinalReveal(io, room);
-          return;
+    leave(socket) {
+      const seat = current(socket);
+      if (!seat) return { ok: true };
+      const { room, player } = seat;
+      socket.data = {};
+      if (room.phase === 'lobby') {
+        removePlayer(room, player.id);
+        if (!room.players.length) {
+          store.delete(room.code);
+          return { ok: true };
         }
+      } else {
+        detach(player);
+        player.left = true;
+        room.version++;
+      }
+      broadcast(room);
+      return { ok: true };
+    },
+  };
 
-        const successCount = room.questResults.filter((r) => r === true).length;
-        if (successCount >= 3) {
-          room.phase = 'assassin';
-          io.to(code).emit('assassin:phase-begin', {});
-          return;
+  io.on('connection', (socket) => {
+    let budget = 40;
+    let refilledAt = Date.now();
+
+    for (const [event, handler] of Object.entries(handlers)) {
+      socket.on(event, (payload, reply) => {
+        const respond = typeof reply === 'function' ? reply : () => {};
+        const now = Date.now();
+        budget = Math.min(40, budget + ((now - refilledAt) / 1000) * 10);
+        refilledAt = now;
+        if (budget < 1) return respond({ error: 'Slow down a little.' });
+        budget--;
+        try {
+          respond(handler(socket, payload && typeof payload === 'object' ? payload : {}));
+        } catch (err) {
+          console.error(`Error handling "${event}"`, err);
+          respond({ error: 'Something went wrong. Try again.' });
         }
-
-        room.currentLeaderIndex = nextLeaderIndex(room.currentLeaderIndex, room.players.length);
-        room.currentProposal = null;
-        room.phase = 'proposing';
-        const nextQuestNumber = room.questResults.length + 1;
-        const nextTeamSize = room.questTeamSizes[nextQuestNumber - 1];
-        io.to(code).emit('proposal:rejected-next-leader', {
-          leaderIndex: room.currentLeaderIndex,
-          questNumber: nextQuestNumber,
-          teamSize: nextTeamSize,
-        });
-      }
-    });
-
-    socket.on('assassin:guess', ({ code, guessedPlayerIndex }) => {
-      const room = getRoom(code);
-      if (!room || room.phase !== 'assassin') return;
-      const guesser = room.players.find((p) => p.socketId === socket.id);
-      if (!guesser || !(guesser.role.role === 'assassin' || guesser.role.assassinDuty)) return;
-
-      const guessedPlayer = room.players[guessedPlayerIndex];
-      if (!guessedPlayer) {
-        socket.emit('error:message', { message: 'Invalid guess.' });
-        return;
-      }
-      const correct = guessedPlayer.role.role === 'merlin';
-      room.phase = 'ended';
-      const result = {
-        ended: true,
-        winner: correct ? 'evil' : 'good',
-        reason: correct ? 'assassin-correct' : 'assassin-wrong',
-      };
-      io.to(code).emit('game:ended', result);
-      emitFinalReveal(io, room);
-    });
-
-    // Voluntary self-skip: the current leader gives up their turn, or the Assassin
-    // gives up their guess. There is no automatic timeout — this only ever happens
-    // when the blocking player deliberately clicks "Exit Game" themselves.
-    socket.on('player:exitTurn', ({ code }) => {
-      const room = getRoom(code);
-      if (!room) return;
-      const requestingPlayer = room.players.find((p) => p.socketId === socket.id);
-      if (!requestingPlayer) return;
-
-      if (room.phase === 'proposing') {
-        if (room.players[room.currentLeaderIndex].id !== requestingPlayer.id) return;
-        room.currentLeaderIndex = nextLeaderIndex(room.currentLeaderIndex, room.players.length);
-        const nextQuestNumber = room.questResults.length + 1;
-        const nextTeamSize = room.questTeamSizes[nextQuestNumber - 1];
-        io.to(code).emit('proposal:rejected-next-leader', {
-          leaderIndex: room.currentLeaderIndex,
-          questNumber: nextQuestNumber,
-          teamSize: nextTeamSize,
-        });
-      } else if (room.phase === 'assassin') {
-        if (requestingPlayer.role.role !== 'assassin' && !requestingPlayer.role.assassinDuty) return;
-        room.phase = 'ended';
-        const result = { ended: true, winner: 'good', reason: 'assassin-exited' };
-        io.to(code).emit('game:ended', result);
-        emitFinalReveal(io, room);
-      }
-    });
+      });
+    }
 
     socket.on('disconnect', () => {
-      const room = getRoom(socket.data.code);
-      if (!room) return;
-      const player = room.players.find((p) => p.socketId === socket.id);
-      if (player) player.connected = false;
-      broadcastState(io, room);
+      try {
+        const seat = current(socket);
+        clearClaim(socket);
+        dropFromSeat(socket);
+        if (seat) {
+          // Once the grace period passes, the host needs to see the "continue without them" button.
+          setTimeout(() => {
+            if (store.get(seat.room.code)?.players.some((p) => p.id === seat.player.id && !p.connected)) {
+              broadcast(store.get(seat.room.code));
+            }
+          }, OFFLINE_GRACE_MS + 100).unref();
+        }
+      } catch (err) {
+        console.error('Error handling disconnect', err);
+      }
     });
   });
 };
-
-function reemitCurrentPhase(io, socket, room) {
-  if (room.phase === 'proposing') {
-    const questNumber = room.questResults.length + 1;
-    const teamSize = room.questTeamSizes[questNumber - 1];
-    socket.emit('proposal:rejected-next-leader', {
-      leaderIndex: room.currentLeaderIndex,
-      questNumber,
-      teamSize,
-    });
-  } else if (room.phase === 'voting' && room.currentProposal) {
-    socket.emit('proposal:new', {
-      leaderIndex: room.currentLeaderIndex,
-      questNumber: room.currentProposal.questNumber,
-      teamSize: room.currentProposal.teamPlayerIndexes.length,
-      teamPlayerIndexes: room.currentProposal.teamPlayerIndexes,
-    });
-  } else if (room.phase === 'questing' && room.currentProposal) {
-    socket.emit('quest:begin', {
-      questNumber: room.currentProposal.questNumber,
-      teamPlayerIndexes: room.currentProposal.teamPlayerIndexes,
-    });
-  } else if (room.phase === 'assassin') {
-    socket.emit('assassin:phase-begin', {});
-  }
-  // phase === 'ended': winner/reason/full role reveal aren't stored on the room object,
-  // so we can't reconstruct game:ended/game:finalReveal payloads here. Known gap — see report.
-}
-
-function emitFinalReveal(io, room) {
-  io.to(room.code).emit('game:finalReveal', {
-    players: room.players.map((p) => ({ name: p.name, role: p.role.role, alignment: p.role.alignment })),
-  });
-}
-
-function buildRolePayload(room, playerIndex, knowledge, isReconnectRestore = false) {
-  const player = room.players[playerIndex];
-  const playerNames = room.players.map((p) => p.name);
-  return {
-    role: player.role.role,
-    alignment: player.role.alignment,
-    assassinDuty: player.role.assassinDuty,
-    seesPlayerNames: knowledge.seesPlayerIndexes.map((i) => playerNames[i]),
-    seesAsAmbiguousNames: knowledge.seesAsAmbiguous.map((i) => playerNames[i]),
-    isReconnectRestore,
-  };
-}

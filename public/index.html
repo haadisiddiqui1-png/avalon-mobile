@@ -2,15 +2,21 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#101a17">
+  <meta name="description" content="Play Avalon with friends in the same room, each on your own phone. 5 to 14 players.">
   <title>Avalon</title>
-  <link rel="stylesheet" href="/css/style.css">
+  <link rel="icon" href="/icon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/a/__VERSION__/style.css">
+  <script src="/a/__VERSION__/socket.io.js" defer></script>
+  <script src="/a/__VERSION__/client.js" defer></script>
 </head>
 <body>
-  <main class="landing">
-    <h1>Avalon</h1>
-    <a class="button" href="/host.html">Host a Game</a>
-    <a class="button" href="/join.html">Join a Game</a>
-  </main>
+  <div id="status" class="status" role="status" hidden></div>
+  <main id="app"><noscript>Avalon needs JavaScript turned on.</noscript></main>
+  <div id="dock" class="dock" hidden><button type="button" id="peekBtn" class="btn">Hold to see your role</button></div>
+  <div id="peek" class="peek" hidden></div>
+  <dialog id="sheet" class="sheet"></dialog>
+  <div id="toast" class="toast" role="alert" hidden></div>
 </body>
 </html>

@@ -1,10 +1,13 @@
 services:
   - type: web
     name: avalon-mobile
-    env: node
+    runtime: node
     plan: free
-    buildCommand: npm install
-    startCommand: npm start
+    buildCommand: npm ci --omit=dev
+    startCommand: node server/index.js
+    healthCheckPath: /healthz
     envVars:
       - key: NODE_VERSION
-        value: 20.11.0
+        value: 24
+      - key: STATE_SECRET
+        generateValue: true

@@ -1,3 +1,5 @@
+const crypto = require('node:crypto');
+
 const PLAYER_COUNT_TABLE = {
   5:  { good: 3, evil: 2, quests: [2, 3, 2, 3, 3], twoFailQuest: null },
   6:  { good: 4, evil: 2, quests: [2, 3, 4, 3, 4], twoFailQuest: null },
@@ -21,13 +23,13 @@ function validateOptionalRoles(playerCount, optionalRoles) {
     (optionalRoles.mordred ? 1 : 0) +
     (optionalRoles.morgana ? 1 : 0) +
     (optionalRoles.oberon ? 1 : 0);
-  // Assassin is automatically added whenever any optional evil role is chosen.
-  const totalSpecialEvil = specialEvilCount > 0 ? specialEvilCount + 1 : 0;
+  const totalSpecialEvil = specialEvilCount + 1; // the Assassin is in every game
 
   if (totalSpecialEvil > config.evil) {
+    const extra = totalSpecialEvil - config.evil;
     return {
       valid: false,
-      error: `Too many special evil roles for ${playerCount} players (max ${config.evil} evil slots, ${totalSpecialEvil} requested).`,
+      error: `Too many special evil roles for ${playerCount} players. Turn off ${extra} of Mordred, Morgana or Oberon.`,
     };
   }
 
@@ -37,7 +39,7 @@ function validateOptionalRoles(playerCount, optionalRoles) {
 function shuffle(array) {
   const copy = array.slice();
   for (let i = copy.length - 1; i > 0; i--) {
-    const j = Math.floor(Math.random() * (i + 1));
+    const j = crypto.randomInt(i + 1);
     [copy[i], copy[j]] = [copy[j], copy[i]];
   }
   return copy;
@@ -45,37 +47,18 @@ function shuffle(array) {
 
 function assignRoles(playerCount, optionalRoles) {
   const config = PLAYER_COUNT_TABLE[playerCount];
-  const roleList = [];
+  const good = ['merlin'];
+  if (optionalRoles.percival) good.push('percival');
+  while (good.length < config.good) good.push('servant');
 
-  // Good side
-  roleList.push({ role: 'merlin', alignment: 'good', assassinDuty: false });
-  if (optionalRoles.percival) {
-    roleList.push({ role: 'percival', alignment: 'good', assassinDuty: false });
-  }
-  while (roleList.filter((r) => r.alignment === 'good').length < config.good) {
-    roleList.push({ role: 'servant', alignment: 'good', assassinDuty: false });
-  }
+  const evil = ['assassin'];
+  for (const role of ['mordred', 'morgana', 'oberon']) if (optionalRoles[role]) evil.push(role);
+  while (evil.length < config.evil) evil.push('minion');
 
-  // Evil side
-  const evilSpecials = [];
-  if (optionalRoles.mordred) evilSpecials.push('mordred');
-  if (optionalRoles.morgana) evilSpecials.push('morgana');
-  if (optionalRoles.oberon) evilSpecials.push('oberon');
-  if (evilSpecials.length > 0) evilSpecials.push('assassin');
-
-  evilSpecials.forEach((role) => roleList.push({ role, alignment: 'evil', assassinDuty: false }));
-  while (roleList.filter((r) => r.alignment === 'evil').length < config.evil) {
-    roleList.push({ role: 'minion', alignment: 'evil', assassinDuty: false });
-  }
-
-  // If no dedicated Assassin, a random Minion carries the end-game guess duty.
-  if (evilSpecials.length === 0) {
-    const minions = roleList.filter((r) => r.role === 'minion');
-    const chosen = minions[Math.floor(Math.random() * minions.length)];
-    chosen.assassinDuty = true;
-  }
-
-  return shuffle(roleList);
+  return shuffle([
+    ...good.map((role) => ({ role, alignment: 'good' })),
+    ...evil.map((role) => ({ role, alignment: 'evil' })),
+  ]);
 }
 
 function computeKnowledge(roles) {

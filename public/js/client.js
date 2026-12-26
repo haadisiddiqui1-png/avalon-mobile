@@ -1,419 +1,648 @@
-// public/js/client.js
-const socket = io();
+'use strict';
 
-function readOptionalRoles() {
-  return {
-    percival: document.getElementById('percival').checked,
-    mordred: document.getElementById('mordred').checked,
-    morgana: document.getElementById('morgana').checked,
-    oberon: document.getElementById('oberon').checked,
-  };
-}
+const $ = (id) => document.getElementById(id);
+const esc = (value) => String(value).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
 
-const EVIL_COUNT_BY_PLAYERS = { 5: 2, 6: 2, 7: 3, 8: 3, 9: 3, 10: 4, 11: 4, 12: 4, 13: 4, 14: 5 };
-
-function initHostSetup() {
-  const slider = document.getElementById('playerCount');
-  const countLabel = document.getElementById('countLabel');
-  const evilCountLabel = document.getElementById('evilCountLabel');
-  const updateEvilCount = () => { evilCountLabel.textContent = EVIL_COUNT_BY_PLAYERS[Number(slider.value)]; };
-  slider.addEventListener('input', () => { countLabel.textContent = slider.value; updateEvilCount(); });
-  updateEvilCount();
-
-  document.getElementById('createBtn').addEventListener('click', () => {
-    const hostName = document.getElementById('hostName').value.trim();
-    if (!hostName) {
-      document.getElementById('validationError').textContent = 'Please enter your name.';
-      return;
-    }
-    socket.emit('host:create', {
-      hostName,
-      playerCount: Number(slider.value),
-      optionalRoles: readOptionalRoles(),
-    });
-  });
-
-  socket.on('room:joined', ({ code, reconnectToken }) => {
-    localStorage.setItem('avalon:name', document.getElementById('hostName')?.value || document.getElementById('playerName')?.value || 'Player');
-    localStorage.setItem('avalon:code', code);
-    localStorage.setItem('avalon:token', reconnectToken);
-    localStorage.setItem('avalon:isHost', 'true');
-    window.location.href = '/game.html';
-  });
-
-  socket.on('error:message', ({ message }) => {
-    document.getElementById('validationError').textContent = message;
-  });
-}
-
-function initJoin() {
-  document.getElementById('joinBtn').addEventListener('click', () => {
-    const code = document.getElementById('roomCode').value.toUpperCase();
-    const name = document.getElementById('playerName').value.trim();
-    if (!name) {
-      document.getElementById('joinError').textContent = 'Please enter your name.';
-      return;
-    }
-    socket.emit('player:join', { code, name });
-  });
-
-  socket.on('room:joined', ({ code, reconnectToken }) => {
-    localStorage.setItem('avalon:name', document.getElementById('hostName')?.value || document.getElementById('playerName')?.value || 'Player');
-    localStorage.setItem('avalon:code', code);
-    localStorage.setItem('avalon:token', reconnectToken);
-    localStorage.setItem('avalon:isHost', 'false');
-    window.location.href = '/game.html';
-  });
-
-  socket.on('error:message', ({ message }) => {
-    document.getElementById('joinError').textContent = message;
-  });
-}
-
-function renderLobby(state) {
-  const app = document.getElementById('app');
-  const rows = state.players.map((p) => `<li>${p.name} ${p.connected ? '' : '(disconnected)'}</li>`).join('');
-  const isHost = localStorage.getItem('avalon:isHost') === 'true';
-  const startControl = isHost
-    ? '<button id="startBtn">Start Game</button>'
-    : '<p>Waiting for the host to start...</p>';
-  app.innerHTML = `
-    <div class="lobby">
-      <h1>Room ${localStorage.getItem('avalon:code')}</h1>
-      <ul>${rows}</ul>
-      ${startControl}
-    </div>
-  `;
-  if (isHost) {
-    document.getElementById('startBtn').addEventListener('click', () => {
-      socket.emit('host:start', { code: localStorage.getItem('avalon:code') });
-    });
-  }
-}
-
-const ROLE_DESCRIPTIONS = {
-  merlin: 'You know who the Evil players are. Guide Good without giving yourself away — if Good wins 3 quests, the Assassin gets one guess at who you are, and a correct guess flips the win to Evil.',
-  percival: 'You know who Merlin is (or, if Morgana is in play, you see two candidates and can\'t tell which is the real Merlin). Help protect Merlin\'s identity without confirming it to Evil.',
-  servant: 'You have no special knowledge. Vote on teams and complete quests honestly to help Good win 3 quests.',
-  mordred: 'You are Evil, and you know the other Evil players (except Oberon, if in play). You are hidden from Merlin\'s sight — Merlin cannot see that you are Evil.',
-  morgana: 'You are Evil, and you know the other Evil players (except Oberon, if in play). You appear to Percival as a possible Merlin, creating confusion about who the real Merlin is.',
-  oberon: 'You are Evil, but you do not know who the other Evil players are, and they do not know you. You must sabotage quests without any team coordination.',
-  minion: 'You are Evil, and you know the other Evil players (except Oberon, if in play). Sabotage quests and vote to help Evil fail 3 quests or force 5 rejected proposals.',
-  assassin: 'You are Evil, and you know the other Evil players (except Oberon, if in play). If Good completes 3 successful quests, you get one guess at who Merlin is — guess correctly and Evil wins anyway.',
+// --- Storage. Falls back to memory when the browser blocks it. ---
+const memory = {};
+const store = {
+  get(key) {
+    try { return JSON.parse(localStorage.getItem(`avalon:${key}`)); } catch { return memory[key] ?? null; }
+  },
+  set(key, value) {
+    memory[key] = value;
+    try { localStorage.setItem(`avalon:${key}`, JSON.stringify(value)); } catch { /* memory copy is enough */ }
+  },
+  clear(key) {
+    delete memory[key];
+    try { localStorage.removeItem(`avalon:${key}`); } catch { /* nothing stored */ }
+  },
 };
 
-function roleCardMarkup(role) {
-  const knownList = role.seesPlayerNames.length
-    ? `<p>You know: ${role.seesPlayerNames.join(', ')}</p>` : '';
-  const ambiguousList = role.seesAsAmbiguousNames.length
-    ? `<p>One of these is Merlin: ${role.seesAsAmbiguousNames.join(', ')}</p>` : '';
-  const assassinDutyNote = role.assassinDuty
-    ? '<p>No optional Evil roles are in play, so you also carry the Assassin\'s duty: if Good completes 3 quests, you get one guess at who Merlin is.</p>'
+function newToken() {
+  const bytes = crypto.getRandomValues(new Uint8Array(20));
+  return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+const ROLES = {
+  merlin: ['Merlin', 'You know who is evil. Steer the good players without being obvious. If good wins three quests, the Assassin gets one guess at who you are.'],
+  percival: ['Percival', 'You know who Merlin might be. Protect Merlin, and don\'t give them away.'],
+  servant: ['Loyal Servant', 'You have no secret knowledge. Watch the votes, find the evil players and keep them off quests.'],
+  assassin: ['Assassin', 'Fail three quests to win. If good wins three quests first, you get one guess at who Merlin is.'],
+  mordred: ['Mordred', 'Merlin can\'t see that you are evil. Fail three quests to win.'],
+  morgana: ['Morgana', 'You look like Merlin to Percival. Fail three quests to win.'],
+  oberon: ['Oberon', 'You don\'t know the other evil players and they don\'t know you. Fail three quests to win.'],
+  minion: ['Minion of Mordred', 'You know the other evil players. Fail three quests to win.'],
+};
+const OPTIONAL = {
+  percival: ['Percival', 'Good. Sees Merlin.'],
+  morgana: ['Morgana', 'Evil. Looks like Merlin to Percival.'],
+  mordred: ['Mordred', 'Evil. Hidden from Merlin.'],
+  oberon: ['Oberon', 'Evil. Works alone, unknown to the other evil players.'],
+};
+const END_REASONS = {
+  'three-fails': 'Three quests failed.',
+  'five-rejects': 'Five teams in a row were rejected.',
+  'assassin-correct': 'The Assassin found Merlin.',
+  'assassin-wrong': 'The Assassin guessed wrong.',
+  'assassin-forfeit': 'The Assassin gave up the guess.',
+};
+
+// --- State ---
+let session = store.get('session'); // { code, token, name }
+let view = null;                    // latest screen from the server
+let pending = false;                // an action is on its way
+let replaced = false;               // this game was opened in another tab
+let claiming = null;                // waiting for the host to let us back in
+let everConnected = false;
+let offlineSince = Date.now();
+let attempt = null;                 // token reused if a create or join has to be retried
+const ui = { turn: null, picks: new Set(), card: null, guess: null, failFirst: false, peeked: null, form: {} };
+ui.form.name = store.get('name') || '';
+ui.form.code = (new URLSearchParams(location.search).get('room') || '').toUpperCase().slice(0, 5);
+
+const socket = io({
+  transports: ['websocket', 'polling'],
+  tryAllTransports: true,
+  reconnectionDelay: 500,
+  reconnectionDelayMax: 4000,
+  timeout: 20000,
+});
+
+// --- Talking to the server ---
+function reconnectNow() {
+  socket.disconnect();
+  socket.connect();
+}
+
+const connected = () => new Promise((resolve) => {
+  if (socket.connected) resolve();
+  else socket.once('connect', resolve);
+});
+
+async function call(event, payload, timeout = 6000) {
+  try {
+    return await socket.timeout(timeout).emitWithAck(event, payload);
+  } catch {
+    if (socket.connected) reconnectNow();
+    return { error: 'No answer from the server. Reconnecting.' };
+  }
+}
+
+async function resume(timeout) {
+  if (!session || replaced) return;
+  const { code, token } = session;
+  const saved = store.get('copy');
+  const mine = saved && saved.code === code ? saved : null;
+  let result = await call('resume', { code, token, version: mine ? mine.version : 0 }, timeout);
+  if (result.needCopy) {
+    result = await call('resume', { code, token, version: mine ? mine.version : 0, copy: mine ? mine.copy : '' }, timeout);
+  }
+  if (result.gone && session && session.token === token) {
+    forget();
+    toast(result.error);
+  }
+}
+
+async function act(type, extra = {}) {
+  if (pending || !view) return;
+  if (!socket.connected) return toast('You\'re offline. Reconnecting now.');
+  pending = true;
+  render();
+  const result = await call('act', { type, turn: drawnTurn, ...extra });
+  pending = false;
+  if (result.resync) resume();
+  if (result.error && !result.stale) toast(result.error);
+  render();
+}
+
+function forget() {
+  session = null;
+  view = null;
+  attempt = null;
+  store.clear('session');
+  store.clear('copy');
+  closeSheet();
+  hidePeek();
+  render();
+}
+
+async function enter(event) {
+  if (pending) return;
+  const { name, code } = ui.form;
+  if (!name.trim()) return formError('Enter your name.', 'name');
+  if (event === 'join' && code.length !== 5) return formError('Enter the 5-character game code.', 'code');
+  store.set('name', name.trim());
+  const key = `${event}:${code}:${name.trim()}`;
+  if (!attempt || attempt.key !== key) attempt = { key, token: newToken() };
+  const { token } = attempt;
+  formError('');
+  pending = true;
+  render();
+  await connected();
+  const result = await call(event, { name, code, token });
+  pending = false;
+  if (result.ok) {
+    session = { code: result.code, token, name: name.trim() };
+    store.set('session', session);
+    if (view) store.set('copy', { code: view.code, version: view.version, copy: lastCopy });
+    attempt = null;
+    history.replaceState(null, '', '/');
+  } else if (result.canClaim) {
+    ui.canClaim = { name: name.trim(), code };
+    formError(result.error);
+  } else {
+    formError(result.error);
+  }
+  render();
+}
+
+function formError(message, field) {
+  ui.form.error = message;
+  if (field) $(field)?.focus();
+  const el = $('formError');
+  if (el) el.textContent = message;
+}
+
+async function askToReturn() {
+  const target = ui.canClaim;
+  const token = newToken();
+  const result = await call('claim', { ...target, token });
+  if (result.ok) claiming = { ...target, token };
+  else formError(result.error);
+  render();
+}
+
+// --- Socket events ---
+socket.on('connect', () => {
+  everConnected = true;
+  showStatus();
+  resume();
+});
+
+socket.on('disconnect', (reason) => {
+  offlineSince = Date.now();
+  if (claiming) {
+    claiming = null;
+    ui.form.error = 'The connection dropped. Ask again.';
+    render();
+  }
+  if (reason === 'io server disconnect' && !replaced) socket.connect();
+  setTimeout(showStatus, 1000);
+});
+
+let lastCopy = null;
+socket.on('state', (next, copy) => {
+  lastCopy = copy;
+  const before = view;
+  view = next;
+  if (session && copy) store.set('copy', { code: next.code, version: next.version, copy });
+  if (ui.turn !== `${next.gameId}:${next.turn}`) {
+    ui.turn = `${next.gameId}:${next.turn}`;
+    ui.picks.clear();
+    closeSheet();
+    ui.card = null;
+    ui.guess = null;
+    ui.failFirst = Math.random() < 0.5;
+    if (before && next.myTurn && navigator.vibrate) navigator.vibrate(60);
+    if (before && before.phase !== next.phase) window.scrollTo(0, 0);
+  }
+  if (next.phase === 'lobby') hidePeek();
+  render();
+  showQuestResult();
+  keepAwake();
+});
+
+socket.on('replaced', () => {
+  replaced = true;
+  view = null;
+  closeSheet();
+  hidePeek();
+  render();
+  showStatus();
+});
+socket.on('removed', () => { forget(); toast('The host removed you from the game.'); });
+socket.on('claim:approved', () => {
+  if (!claiming) return;
+  session = claiming;
+  store.set('session', session);
+  claiming = null;
+  ui.canClaim = null;
+});
+socket.on('claim:denied', () => {
+  claiming = null;
+  ui.canClaim = null;
+  formError('The host said no.');
+  render();
+});
+
+// Phones freeze background tabs, and the connection can look alive when it isn't. Check on return.
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState !== 'visible') return hidePeek();
+  keepAwake();
+  if (replaced) return;
+  if (!socket.connected) reconnectNow();
+  else resume(3000);
+});
+window.addEventListener('online', () => { if (!replaced && !socket.connected) reconnectNow(); });
+window.addEventListener('pageshow', (e) => { if (e.persisted && !replaced && !socket.connected) reconnectNow(); });
+
+let wakeLock = null;
+async function keepAwake() {
+  if (!view || wakeLock || document.visibilityState !== 'visible' || !navigator.wakeLock) return;
+  try {
+    wakeLock = await navigator.wakeLock.request('screen');
+    wakeLock.addEventListener('release', () => { wakeLock = null; });
+  } catch { wakeLock = null; }
+}
+
+// --- Status bar and toast ---
+function showStatus() {
+  const el = $('status');
+  let text = '';
+  if (!socket.connected && !replaced) {
+    const waited = Date.now() - offlineSince;
+    if (!everConnected && waited >= 2500) text = 'Waking the server up. This can take about a minute.';
+    else if (everConnected && waited >= 900) text = 'Connection lost. Reconnecting.';
+  }
+  el.textContent = text;
+  el.hidden = !text;
+}
+setTimeout(showStatus, 2600);
+
+let toastTimer;
+function toast(message) {
+  $('toast').textContent = message;
+  $('toast').hidden = false;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { $('toast').hidden = true; }, 4000);
+}
+
+// --- Role card: visible only while a finger is on the button ---
+function showPeek() {
+  if (!view || !view.role) return;
+  const { role, alignment, sees, maybeMerlin } = view.role;
+  const [name, about] = ROLES[role];
+  let knows = '';
+  if (sees.length) {
+    knows = `<h3>${role === 'merlin' ? 'Evil players you can see' : 'The other evil players'}</h3><p class="names">${sees.map(esc).join('<br>')}</p>`;
+  } else if (maybeMerlin.length) {
+    knows = `<h3>${maybeMerlin.length > 1 ? 'One of these is Merlin' : 'Merlin'}</h3><p class="names">${maybeMerlin.map(esc).join('<br>')}</p>`;
+  }
+  $('peek').innerHTML = `<div class="rolecard"><p class="side">You are ${alignment}</p><h2>${name}</h2><p>${about}</p>${knows}</div>`;
+  $('peek').hidden = false;
+}
+function hidePeek() {
+  if ($('peek').hidden) return;
+  $('peek').hidden = true;
+  $('peek').innerHTML = '';
+  if (view) ui.peeked = view.gameId;
+  render();
+}
+document.addEventListener('pointerdown', (e) => {
+  if (!e.target.closest('#peekBtn, [data-peek]') || e.button > 0) return;
+  e.preventDefault();
+  showPeek();
+});
+for (const type of ['pointerup', 'pointercancel']) document.addEventListener(type, hidePeek);
+window.addEventListener('blur', hidePeek);
+document.addEventListener('contextmenu', (e) => { if (e.target.closest('#peekBtn, [data-peek], #peek')) e.preventDefault(); });
+document.addEventListener('keydown', (e) => {
+  if ((e.key === ' ' || e.key === 'Enter') && e.target.closest('#peekBtn, [data-peek]')) {
+    e.preventDefault();
+    if (!e.repeat) showPeek();
+  }
+});
+document.addEventListener('keyup', (e) => { if (e.key === ' ' || e.key === 'Enter') hidePeek(); });
+
+// --- Sheets ---
+function openSheet(html) {
+  const sheet = $('sheet');
+  sheet.innerHTML = html;
+  if (sheet.open) return;
+  if (sheet.showModal) sheet.showModal();
+  else sheet.setAttribute('open', '');
+}
+function closeSheet() {
+  const sheet = $('sheet');
+  if (!sheet.open) return;
+  if (sheet.close) sheet.close();
+  else sheet.removeAttribute('open');
+}
+
+function confirmSheet(title, text, action, label) {
+  openSheet(`<h2>${title}</h2><p>${text}</p><div class="stack">
+    <button type="button" class="btn danger" data-do="${action}">${label}</button>
+    <button type="button" class="btn" data-do="close">Cancel</button></div>`);
+}
+
+function questDetails(i) {
+  const q = view.quests[i];
+  const cards = Array.from({ length: q.team.length }, (_, n) => (n < q.fails
+    ? '<span class="qcard bad">Fail</span>' : '<span class="qcard good">Success</span>')).join('');
+  return `<h2>Quest ${i + 1} ${q.success ? 'succeeded' : 'failed'}</h2>
+    <div class="qcards">${cards}</div>
+    ${q.success && q.fails ? '<p>This quest needed two Fail cards to fail.</p>' : ''}
+    <p>Team: ${q.team.map((s) => esc(view.players[s].name)).join(', ')}</p>
+    <button type="button" class="btn primary" data-do="close">Continue</button>`;
+}
+
+function showQuestResult() {
+  if (!view || !view.gameId || view.phase === 'lobby') return;
+  const done = view.quests.filter((q) => q.success !== null).length;
+  const key = `${view.gameId}:${done}`;
+  if (!done || store.get('seen') === key) return;
+  store.set('seen', key);
+  openSheet(questDetails(done - 1));
+}
+
+// --- Screens ---
+const button = (label, action, { kind = '', off = false, data = '' } = {}) =>
+  `<button type="button" class="btn ${kind}" data-do="${action}" ${data} ${off || pending ? 'disabled' : ''}>${label}</button>`;
+
+const nameOf = (seat) => (seat === view.you ? 'You' : esc(view.players[seat].name));
+
+function homeScreen() {
+    const waking = pending && !socket.connected;
+  if (claiming) {
+    return `<section class="home"><h1>Avalon</h1><p class="lead">Asking the host to let you back in as ${esc(claiming.name)}.</p>
+      ${button('Cancel', 'cancelClaim')}</section>`;
+  }
+  return `<section class="home">
+    <h1>Avalon</h1>
+    <p class="lead">5 to 14 players, in one room, each on their own phone.</p>
+    <form id="joinForm" autocomplete="off" novalidate>
+      <label for="name">Your name</label>
+      <input id="name" maxlength="20" autocomplete="off" autocapitalize="words" enterkeyhint="next">
+      <label for="code">Game code</label>
+      <input id="code" class="code" maxlength="5" autocapitalize="characters" autocorrect="off" spellcheck="false" enterkeyhint="go">
+      <p id="formError" class="error" role="alert"></p>
+      ${ui.canClaim ? button('Ask the host to let me back in', 'claim', { kind: 'primary' }) : ''}
+      <button class="btn ${ui.canClaim ? '' : 'primary'}" ${pending ? 'disabled' : ''}>${waking ? 'Waking the server' : 'Join game'}</button>
+    </form>
+    <div class="or">or start your own</div>
+    ${button('Host a new game', 'create')}
+  </section>`;
+}
+
+function lobbyScreen() {
+  const { players, optionalRoles, isHost, problem, evilCount } = view;
+  const rows = players.map((p, i) => `<li>
+    <span class="who">${esc(p.name)}${i === view.you ? ' (you)' : ''}</span>
+    <span class="tag">${[i === view.host ? 'Host' : '', p.online ? '' : 'Offline'].filter(Boolean).join(', ')}</span>
+    ${isHost && i !== view.you ? `<button type="button" class="mini" data-do="remove" data-id="${p.id}" aria-label="Remove ${esc(p.name)}" ${pending ? 'disabled' : ''}>Remove</button>` : ''}
+  </li>`).join('');
+  const roles = Object.entries(OPTIONAL).map(([key, [label, about]]) => `<label class="switch">
+    <input type="checkbox" data-role="${key}" ${optionalRoles[key] ? 'checked' : ''} ${isHost && !pending ? '' : 'disabled'}>
+    <span><b>${label}</b><small>${about}</small></span></label>`).join('');
+  const setup = evilCount ? `${players.length} players: ${players.length - evilCount} good, ${evilCount} evil.` : '';
+  return `<header class="top"><div><small>Game code</small><strong class="bigcode">${view.code}</strong></div>
+      ${button('Invite', 'invite')}</header>
+    <section><h2>Players (${players.length})</h2><ul class="list">${rows}</ul></section>
+    <section><h2>Extra roles</h2><p class="hint">Merlin and the Assassin are always in. ${setup}</p>${roles}</section>
+    <footer class="actions"><p class="hint" role="status">${problem ? esc(problem) : (isHost ? 'Everyone here? Start when ready.' : 'Waiting for the host to start.')}</p>
+      ${isHost ? button('Start game', 'start', { kind: 'primary', off: !!problem }) : ''}
+      ${button('Leave', 'askLeave', { kind: 'quiet' })}</footer>`;
+}
+
+function board() {
+  const quests = view.quests.map((q, i) => {
+    const state = q.success === null ? (i === view.quest && !['assassin', 'ended'].includes(view.phase) ? 'now' : '') : (q.success ? 'good' : 'bad');
+    const result = q.success === null ? plural(q.size, 'player') : (q.success ? 'Success' : 'Failed');
+    const inner = `<b>${q.success === null ? q.size : (q.success ? '✓' : '✕')}</b>`;
+    const label = `Quest ${i + 1}: ${result}${q.twoFail ? ', needs two fails to fail' : ''}`;
+    const note = q.twoFail ? '<small>2 fails</small>' : '';
+    return q.success === null
+      ? `<li><div class="shield ${state}" role="img" aria-label="${label}">${inner}</div>${note}</li>`
+      : `<li><button type="button" class="shield ${state}" data-do="quest" data-i="${i}" aria-label="${label}. Show team">${inner}</button>${note}</li>`;
+  }).join('');
+  const pips = Array.from({ length: 5 }, (_, i) => `<i class="${i < view.rejects ? 'on' : ''}"></i>`).join('');
+  return `<header class="top slim"><span class="codeline">Game ${view.code}</span>${button('Leave', 'askLeave', { kind: 'quiet' })}</header>
+    <ol class="quests">${quests}</ol>
+    <p class="rejects ${view.rejects >= 4 ? 'hot' : ''}"><span class="pips" aria-hidden="true">${pips}</span>
+      ${view.rejects} of 5 rejected${view.rejects >= 4 ? '. One more and evil wins.' : ''}</p>`;
+}
+
+// The player list doubles as the picker for teams and for the Assassin's guess.
+function playerList({ pick = null, limit = 0, allowed = null } = {}) {
+  const chosen = pick === 'guess' ? new Set([ui.guess]) : ui.picks;
+  const full = pick === 'team' && chosen.size >= limit;
+  return `<ul class="list">${view.players.map((p, i) => {
+    const tags = [];
+    if (view.phase !== 'assassin' && i === view.leader) tags.push('Leader');
+    if (view.team && ['voting', 'questing'].includes(view.phase) && view.team.includes(i)) tags.push('On team');
+    if (!p.online) tags.push('Offline');
+    else if (['roles', 'voting', 'questing'].includes(view.phase)) {
+      if (view.waiting.includes(i)) tags.push('Waiting');
+    }
+    const inner = `<span class="who">${esc(p.name)}${i === view.you ? ' (you)' : ''}</span><span class="tag">${tags.join(', ')}</span>`;
+    if (!pick) return `<li>${inner}</li>`;
+    const on = chosen.has(i);
+    const off = pending || (allowed && !allowed.includes(i)) || (full && !on);
+    return `<li><button type="button" class="pick ${on ? 'on' : ''}" aria-pressed="${on}" data-do="${pick}" data-i="${i}" ${off ? 'disabled' : ''}>${inner}</button></li>`;
+  }).join('')}</ul>`;
+}
+
+function lastVote() {
+  const v = view.lastVote;
+  if (!v) return '';
+  const names = (want) => v.votes.map((x, i) => (x === want ? esc(view.players[i].name) : null)).filter(Boolean).join(', ') || 'Nobody';
+  return `<section class="last"><h3>Last vote: ${v.approved ? 'approved' : 'rejected'}</h3>
+    <p class="hint">Team: ${v.team.map((i) => esc(view.players[i].name)).join(', ')}</p>
+    <dl><dt>Approve</dt><dd>${names(true)}</dd><dt>Reject</dt><dd>${names(false)}</dd></dl></section>`;
+}
+
+function hostTools() {
+  const parts = (view.claims || []).map((c) => `<section class="notice"><p><b>${esc(c.name)}</b> wants back in on a new phone. Is it really them?</p>
+    <div class="pair">${button('No', 'deny', { data: `data-id="${c.playerId}"` })}${button('Yes, let them in', 'allow', { kind: 'primary', data: `data-id="${c.playerId}"` })}</div></section>`);
+  if (view.skippable) {
+    const effect = {
+      roles: 'They can still look at their role later.',
+      proposing: 'The next player becomes leader.',
+      voting: 'Their vote counts as Reject.',
+      questing: 'Their card counts as Success.',
+      assassin: 'Good wins the game.',
+    }[view.phase];
+    parts.push(`<section class="notice"><p><b>${esc(view.skippable.name)}</b> is offline. Continue without them? ${effect}</p>
+      ${button('Continue without them', 'skip', { data: `data-id="${view.skippable.id ?? ''}"` })}</section>`);
+  }
+  return parts.join('');
+}
+
+const PHASES = {
+  roles() {
+    const seen = ui.peeked === view.gameId;
+    return `<h1>Look at your role</h1><p class="lead">Keep your screen away from everyone else.</p>
+      <button type="button" class="facedown" data-peek>Hold here to see your role</button>
+      ${view.myTurn ? button(seen ? 'I know my role' : 'Look at your role first', 'ready', { kind: 'primary', off: !seen })
+        : `<p class="hint" role="status">Waiting for ${plural(view.waiting.length, 'player')}.</p>`}
+      ${playerList()}`;
+  },
+  proposing() {
+    const { size } = view.quests[view.quest];
+    if (!view.myTurn) {
+      return `<h1>${nameOf(view.leader)} is picking a team</h1><p class="lead">Quest ${view.quest + 1} needs ${size} players.</p>${playerList()}${lastVote()}`;
+    }
+    const n = ui.picks.size;
+    return `<h1>You are the leader</h1><p class="lead">Pick ${size} players for quest ${view.quest + 1}.</p>
+      ${playerList({ pick: 'team', limit: size })}
+      ${button(n < size ? `Pick ${size - n} more` : 'Propose this team', 'propose', { kind: 'primary stick', off: n !== size })}
+      ${button('Pass leadership', 'askPass', { kind: 'quiet' })}${lastVote()}`;
+  },
+  voting() {
+    const mine = view.myVote;
+    const vote = (approve, label) => button(mine === approve ? `${label} ✓` : label, 'vote', { kind: mine === approve ? 'chosen' : '', data: `data-approve="${approve}" aria-pressed="${mine === approve}"` });
+    return `<h1>Vote on this team</h1>
+      <p class="lead">${view.leader === view.you ? 'You' : nameOf(view.leader)} picked <b>${view.team.map(nameOf).join(', ')}</b> for quest ${view.quest + 1}.</p>
+      <div class="pair">${vote(true, 'Approve')}${vote(false, 'Reject')}</div>
+      <p class="hint" role="status">${mine === undefined ? 'Votes are shown once everyone has voted.' : `You can change your vote. Waiting for ${plural(view.waiting.length, 'player')}.`}</p>
+      ${playerList()}`;
+  },
+  questing() {
+    const wait = `<p class="hint" role="status">Waiting for ${plural(view.waiting.length, 'card')}.</p>`;
+    if (!view.team.includes(view.you)) return `<h1>Quest ${view.quest + 1} is under way</h1>${wait}${playerList()}${lastVote()}`;
+    if (!view.myTurn) return `<h1>Card played</h1>${wait}${playerList()}${lastVote()}`;
+    const cards = [['success', 'Success'], ['fail', 'Fail']];
+    if (ui.failFirst) cards.reverse();
+    return `<h1>Play a quest card</h1><p class="lead">Good players must play Success. The two cards swap sides at random, so nobody can tell from where you tap.</p>
+      <div class="pair cards">${cards.map(([key, label]) => `<button type="button" class="play ${ui.card === key ? 'on' : ''}" aria-pressed="${ui.card === key}" data-do="card" data-card="${key}" ${pending ? 'disabled' : ''}>${label}</button>`).join('')}</div>
+      ${button('Play this card', 'playCard', { kind: 'primary', off: !ui.card })}${playerList()}`;
+  },
+  assassin() {
+    if (!view.myTurn) return '<h1>Good won three quests</h1><p class="lead">Now the Assassin gets one guess at who Merlin is. If they are right, evil wins.</p>';
+    return `<h1>Who is Merlin?</h1><p class="lead">Talk it over with the other evil players, then make your one guess.</p>
+      ${playerList({ pick: 'guess', allowed: view.guessable })}
+      ${button('Name this player as Merlin', 'askGuess', { kind: 'primary stick', off: ui.guess === null })}
+      ${button('Give up the guess', 'askForfeit', { kind: 'quiet' })}`;
+  },
+  ended() {
+    const { winner, reason, guess } = view.end;
+    const won = winner === view.role.alignment;
+    return `<h1 class="${winner}">${winner === 'good' ? 'Good' : 'Evil'} wins</h1>
+      <p class="lead">${END_REASONS[reason]}${guess === null ? '' : ` They named ${nameOf(guess)}.`} ${won ? 'You won.' : 'You lost.'}</p>
+      <ul class="list">${view.players.map((p, i) => `<li><span class="who">${esc(p.name)}${i === view.you ? ' (you)' : ''}</span><span class="tag ${p.alignment}">${ROLES[p.role][0]}, ${p.alignment}</span></li>`).join('')}</ul>
+      ${view.isHost ? button('Play again', 'again', { kind: 'primary' }) : `<p class="hint">Waiting for ${esc(view.players[view.host].name)} to start another game.</p>`}
+      ${lastVote()}`;
+  },
+};
+
+let drawn = '';
+let drawnTurn = 0;    // the round the visible buttons belong to
+let touching = false; // redrawing under a finger would swallow the tap, so wait until it lifts
+document.addEventListener('pointerdown', () => { touching = true; });
+for (const type of ['pointerup', 'pointercancel']) {
+  document.addEventListener(type, () => setTimeout(() => { touching = false; render(); }, 60));
+}
+
+function render() {
+  if (touching || !$('peek').hidden) return;
+  let html;
+  if (replaced) {
+    html = `<section class="home"><h1>Avalon</h1><p class="lead">This game is open in another tab.</p>${button('Use it here', 'useHere', { kind: 'primary' })}</section>`;
+  } else if (!session) html = homeScreen();
+  else if (!view) html = `<section class="home"><h1>Avalon</h1><p class="lead">Getting your game back.</p>${button('Leave this game', 'giveUp', { kind: 'quiet' })}</section>`;
+  else if (view.phase === 'lobby') html = lobbyScreen();
+  else html = `${board()}${hostTools()}<section class="stage">${PHASES[view.phase]()}</section>`;
+
+  $('dock').hidden = !(session && view && view.role && !['roles', 'ended'].includes(view.phase));
+  drawnTurn = view ? view.turn : 0;
+  if (html === drawn) return;
+  drawn = html;
+  const active = document.activeElement;
+  const focusKey = active && $('app').contains(active)
+    ? (active.id ? `#${active.id}` : ['do', 'i', 'id', 'card', 'approve', 'role'].filter((k) => k in active.dataset).map((k) => `[data-${k}="${CSS.escape(active.dataset[k])}"]`).join(''))
     : '';
-  const description = ROLE_DESCRIPTIONS[role.role] || '';
-  return `
-    <h2>${role.role.toUpperCase()}</h2>
-    <p>You are ${role.alignment === 'good' ? 'GOOD' : 'EVIL'}</p>
-    <p class="role-description">${description}</p>
-    ${knownList}
-    ${ambiguousList}
-    ${assassinDutyNote}
-  `;
-}
-
-function renderRoleReveal(role, onContinue) {
-  const app = document.getElementById('app');
-  app.innerHTML = `
-    <div class="role-reveal">
-      <div class="role-card" id="roleCard">
-        ${roleCardMarkup(role)}
-        <button id="continueBtn">Continue</button>
-      </div>
-    </div>
-  `;
-  document.getElementById('continueBtn').addEventListener('click', () => {
-    addRoleViewButton(role);
-    onContinue();
-  });
-}
-
-// Persistent "View my role" button, attached to <body> (a sibling of #app) so that
-// re-rendering #app on every phase transition doesn't wipe it out.
-function addRoleViewButton(role) {
-  if (document.getElementById('viewRoleBtn')) return;
-  const btn = document.createElement('button');
-  btn.id = 'viewRoleBtn';
-  btn.textContent = 'View my role';
-  btn.style.cssText = 'position:fixed;top:8px;right:8px;z-index:900;';
-  btn.addEventListener('click', () => showRoleOverlay(role));
-  document.body.appendChild(btn);
-}
-
-function showRoleOverlay(role) {
-  if (document.getElementById('roleOverlay')) return;
-  const overlay = document.createElement('div');
-  overlay.id = 'roleOverlay';
-  overlay.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,0.85);color:#fff;display:flex;align-items:center;justify-content:center;z-index:1000;';
-  overlay.innerHTML = `
-    <div class="role-card">
-      ${roleCardMarkup(role)}
-      <button id="closeRoleOverlayBtn">Close</button>
-    </div>
-  `;
-  document.body.appendChild(overlay);
-  document.getElementById('closeRoleOverlayBtn').addEventListener('click', () => overlay.remove());
-}
-
-// --- Acknowledgment gate: used by the role-reveal screen and by proposal/quest result
-// screens so a phase-transition event that arrives while the player hasn't yet clicked
-// "Continue" is buffered instead of silently overwriting what they're reading.
-let awaitingAck = false;
-let bufferedPhaseEvent = null;
-let gateWaitingMessage = 'Waiting for the game to continue...';
-
-function gate(renderGatedScreen, waitingMessage) {
-  awaitingAck = true;
-  bufferedPhaseEvent = null;
-  gateWaitingMessage = waitingMessage || 'Waiting for the game to continue...';
-  renderGatedScreen(continueFromGate);
-}
-
-function continueFromGate() {
-  awaitingAck = false;
-  if (bufferedPhaseEvent) {
-    const next = bufferedPhaseEvent;
-    bufferedPhaseEvent = null;
-    next();
-  } else {
-    document.getElementById('app').innerHTML = `<div class="lobby"><p>${gateWaitingMessage}</p></div>`;
+  const cursor = active && active.tagName === 'INPUT' && active.type === 'text' ? active.selectionStart : null;
+  $('app').innerHTML = html;
+  // Filled in separately so typing never counts as a screen change that redraws the form.
+  if ($('joinForm')) {
+    $('name').value = ui.form.name;
+    $('code').value = ui.form.code;
+    $('formError').textContent = ui.form.error || '';
+  }
+  const target = focusKey && $('app').querySelector(focusKey);
+  if (target) {
+    target.focus({ preventScroll: true });
+    if (cursor !== null && target.setSelectionRange) target.setSelectionRange(cursor, cursor);
   }
 }
 
-function dispatchPhaseEvent(renderFn) {
-  if (awaitingAck) {
-    bufferedPhaseEvent = renderFn;
-  } else {
-    renderFn();
-  }
-}
-
-let myPlayerIndex = -1;
-let latestPlayers = [];
-let myAlignment = null; // set in the role:yours handler
-
-function renderProposing(state, leaderIndex, questNumber, teamSize) {
-  const app = document.getElementById('app');
-  const isLeader = myPlayerIndex === leaderIndex;
-  if (!isLeader) {
-    app.innerHTML = `<div class="lobby"><p>${state.players[leaderIndex].name} is proposing a team of ${teamSize} for quest ${questNumber}...</p></div>`;
-    return;
-  }
-  const checkboxes = state.players.map((p, i) =>
-    `<label><input type="checkbox" class="teamPick" value="${i}"> ${p.name}</label>`).join('<br>');
-  app.innerHTML = `
-    <div class="lobby">
-      <h2>Propose a team of ${teamSize} (Quest ${questNumber})</h2>
-      ${checkboxes}
-      <button id="proposeBtn">Propose</button>
-      <button id="exitTurnBtn" class="exit-turn-button">Exit Game</button>
-    </div>
-  `;
-  document.getElementById('proposeBtn').addEventListener('click', () => {
-    const picked = Array.from(document.querySelectorAll('.teamPick:checked')).map((el) => Number(el.value));
-    if (picked.length !== teamSize) { alert(`Pick exactly ${teamSize} players.`); return; }
-    socket.emit('leader:propose', { code: localStorage.getItem('avalon:code'), teamPlayerIndexes: picked });
-  });
-  document.getElementById('exitTurnBtn').addEventListener('click', () => {
-    if (!confirm('Exit and pass leadership to the next player?')) return;
-    socket.emit('player:exitTurn', { code: localStorage.getItem('avalon:code') });
-  });
-}
-
-function renderVoting(state, teamPlayerIndexes) {
-  const app = document.getElementById('app');
-  const names = teamPlayerIndexes.map((i) => state.players[i].name).join(', ');
-  app.innerHTML = `
-    <div class="lobby">
-      <h2>Proposed team: ${names}</h2>
-      <button id="approveBtn">Approve</button>
-      <button id="rejectBtn">Reject</button>
-    </div>
-  `;
-  document.getElementById('approveBtn').addEventListener('click', () => submitVote(true));
-  document.getElementById('rejectBtn').addEventListener('click', () => submitVote(false));
-}
-
-function submitVote(approve) {
-  socket.emit('player:vote', { code: localStorage.getItem('avalon:code'), approve });
-  document.getElementById('app').innerHTML = '<div class="lobby"><p>Vote submitted. Waiting for others...</p></div>';
-}
-
-function renderQuesting(myPlayerIndex, teamPlayerIndexes) {
-  const app = document.getElementById('app');
-  if (!teamPlayerIndexes.includes(myPlayerIndex)) {
-    app.innerHTML = '<div class="lobby"><p>Waiting for the quest team to submit their cards...</p></div>';
-    return;
-  }
-  app.innerHTML = `
-    <div class="lobby">
-      <h2>Submit your quest card</h2>
-      <button id="successBtn">Success</button>
-      <button id="failBtn" ${myAlignment === 'good' ? 'disabled' : ''}>Fail</button>
-    </div>
-  `;
-  document.getElementById('successBtn').addEventListener('click', () => submitCard(false));
-  document.getElementById('failBtn').addEventListener('click', () => submitCard(true));
-}
-
-function submitCard(fail) {
-  socket.emit('quest:submitCard', { code: localStorage.getItem('avalon:code'), fail });
-  document.getElementById('app').innerHTML = '<div class="lobby"><p>Card submitted. Waiting for the rest of the team...</p></div>';
-}
-
-function renderAssassinPhase(myPlayerIndex, players, myRole) {
-  const app = document.getElementById('app');
-  const isAssassin = myRole && (myRole.role === 'assassin' || myRole.assassinDuty);
-  if (!isAssassin) {
-    app.innerHTML = '<div class="lobby"><p>Good has completed 3 quests. The Assassin is deciding who Merlin is...</p></div>';
-    return;
-  }
-  const options = players.map((p, i) => `<label><input type="radio" name="guess" value="${i}"> ${p.name}</label>`).join('<br>');
-  app.innerHTML = `
-    <div class="lobby">
-      <h2>Who is Merlin?</h2>
-      ${options}
-      <button id="guessBtn">Confirm Guess</button>
-      <button id="exitTurnBtn" class="exit-turn-button">Exit Game</button>
-    </div>
-  `;
-  document.getElementById('guessBtn').addEventListener('click', () => {
-    const picked = document.querySelector('input[name="guess"]:checked');
-    if (!picked) { alert('Pick a player first.'); return; }
-    socket.emit('assassin:guess', { code: localStorage.getItem('avalon:code'), guessedPlayerIndex: Number(picked.value) });
-  });
-  document.getElementById('exitTurnBtn').addEventListener('click', () => {
-    if (!confirm('Exit and let Good win the game?')) return;
-    socket.emit('player:exitTurn', { code: localStorage.getItem('avalon:code') });
-  });
-}
-
-function renderEndScreen(endResult, finalReveal) {
-  const app = document.getElementById('app');
-  const rows = finalReveal.players.map((p) => `<li>${p.name} — ${p.role} (${p.alignment})</li>`).join('');
-  app.innerHTML = `
-    <div class="lobby">
-      <h1>${endResult.winner.toUpperCase()} WINS</h1>
-      <p>${endResult.reason}</p>
-      <ul>${rows}</ul>
-    </div>
-  `;
-}
-
-function initGame() {
-  const code = localStorage.getItem('avalon:code');
-  const token = localStorage.getItem('avalon:token');
-  if (!code || !token) { window.location.href = '/'; return; }
-
-  socket.emit('player:reconnect', { code, reconnectToken: token });
-
-  let currentTeamPlayerIndexes = [];
-  let myRolePayload = null;
-  let pendingEndResult = null;
-  let pendingFinalReveal = null;
-
-  function tryRenderEndScreen() {
-    if (pendingEndResult && pendingFinalReveal) {
-      renderEndScreen(pendingEndResult, pendingFinalReveal);
+// --- Taps ---
+async function invite() {
+  const url = `${location.origin}/?room=${view.code}`;
+  try {
+    if (navigator.share) await navigator.share({ title: 'Avalon', text: `Join my Avalon game. Code: ${view.code}`, url });
+    else {
+      await navigator.clipboard.writeText(url);
+      toast('Invite link copied.');
     }
+  } catch (err) {
+    if (err.name !== 'AbortError') toast(url);
   }
-
-  socket.on('room:joined', ({ you }) => {
-    if (you) myPlayerIndex = you.index;
-  });
-
-  socket.on('room:state', (state) => {
-    latestPlayers = state.players;
-    if (state.phase === 'lobby') renderLobby(state);
-  });
-
-  socket.on('proposal:new', ({ leaderIndex, questNumber, teamSize, teamPlayerIndexes }) => {
-    dispatchPhaseEvent(() => renderVoting({ players: latestPlayers }, teamPlayerIndexes));
-  });
-
-  socket.on('proposal:result', ({ approved, votes }) => {
-    const summary = Object.entries(votes).map(([name, v]) => `${name}: ${v ? 'Approve' : 'Reject'}`).join(', ');
-    gate((cont) => {
-      document.getElementById('app').innerHTML = `<div class="lobby"><p>${approved ? 'Approved' : 'Rejected'} — ${summary}</p><button id="continueResultBtn">Continue</button></div>`;
-      document.getElementById('continueResultBtn').addEventListener('click', cont);
-    }, 'Waiting for the next round...');
-  });
-
-  socket.on('proposal:rejected-next-leader', ({ leaderIndex, questNumber, teamSize }) => {
-    dispatchPhaseEvent(() => renderProposing({ players: latestPlayers }, leaderIndex, questNumber, teamSize));
-  });
-
-  socket.on('role:yours', (role) => {
-    myAlignment = role.alignment;
-    myRolePayload = role;
-    if (role.isReconnectRestore) {
-      // Reconnect restore: the player already saw/acknowledged their role before. Just
-      // store it (so the "View my role" overlay still works) and let whatever phase
-      // event the server also re-emits render normally, without gating behind Continue.
-      return;
-    }
-    gate((cont) => renderRoleReveal(role, cont), 'Waiting for the game to start...');
-  });
-
-  socket.on('assassin:phase-begin', () => {
-    dispatchPhaseEvent(() => renderAssassinPhase(myPlayerIndex, latestPlayers, myRolePayload));
-  });
-
-  socket.on('game:ended', (result) => {
-    pendingEndResult = result;
-    dispatchPhaseEvent(tryRenderEndScreen);
-  });
-
-  socket.on('game:finalReveal', (finalReveal) => {
-    pendingFinalReveal = finalReveal;
-    dispatchPhaseEvent(tryRenderEndScreen);
-  });
-
-  socket.on('quest:begin', ({ teamPlayerIndexes }) => {
-    dispatchPhaseEvent(() => {
-      currentTeamPlayerIndexes = teamPlayerIndexes;
-      renderQuesting(myPlayerIndex, teamPlayerIndexes);
-    });
-  });
-
-  socket.on('quest:result', ({ questNumber, success, failCount }) => {
-    gate((cont) => {
-      document.getElementById('app').innerHTML = `<div class="lobby"><p>Quest ${questNumber}: ${success ? 'Success' : 'Fail'} (${failCount} fail card${failCount === 1 ? '' : 's'})</p><button id="continueResultBtn">Continue</button></div>`;
-      document.getElementById('continueResultBtn').addEventListener('click', cont);
-    }, 'Waiting for the next round...');
-  });
-
-  socket.on('error:message', ({ message, fatal }) => {
-    if (fatal) {
-      alert(message);
-      window.location.href = '/';
-      return;
-    }
-    showInlineError(message);
-  });
 }
 
-// Recoverable in-game errors (e.g. "not enough players to start", "wrong team size")
-// show as a dismissing banner instead of kicking the player back to the landing page.
-function showInlineError(message) {
-  let banner = document.getElementById('inGameError');
-  if (!banner) {
-    banner = document.createElement('div');
-    banner.id = 'inGameError';
-    banner.className = 'in-game-error-banner';
-    document.body.appendChild(banner);
+const TAPS = {
+  create: () => enter('create'),
+  claim: askToReturn,
+  cancelClaim: () => { claiming = null; reconnectNow(); render(); },
+  useHere: () => { replaced = false; reconnectNow(); render(); },
+  giveUp: () => forget(),
+  invite,
+  start: () => act('start'),
+  remove: (d) => act('remove', { playerId: d.id }),
+  ready: () => act('ready'),
+  team: (d) => {
+    const i = Number(d.i);
+    if (!ui.picks.delete(i)) ui.picks.add(i);
+    render();
+  },
+  propose: () => act('propose', { team: [...ui.picks] }),
+  vote: (d) => act('vote', { approve: d.approve === 'true' }),
+  card: (d) => { ui.card = d.card; render(); },
+  playCard: () => act('card', { fail: ui.card === 'fail' }),
+  guess: (d) => { ui.guess = Number(d.i); render(); },
+  askGuess: () => confirmSheet(`Name ${esc(view.players[ui.guess].name)} as Merlin?`, 'You only get one guess, and it decides the game.', 'guessNow', 'Yes, that is Merlin'),
+  guessNow: () => { closeSheet(); act('guess', { seat: ui.guess }); },
+  askForfeit: () => confirmSheet('Give up the guess?', 'Good wins the game.', 'forfeit', 'Give up'),
+  forfeit: () => { closeSheet(); act('forfeit'); },
+  askPass: () => confirmSheet('Pass leadership?', 'The next player picks the team instead.', 'passLead', 'Pass leadership'),
+  passLead: () => { closeSheet(); act('passLead'); },
+  skip: (d) => act('skip', { playerId: d.id }),
+  allow: (d) => call('answerClaim', { playerId: d.id, allow: true }).then((r) => r.error && toast(r.error)),
+  deny: (d) => call('answerClaim', { playerId: d.id, allow: false }).then((r) => r.error && toast(r.error)),
+  again: () => act('again'),
+  quest: (d) => openSheet(questDetails(Number(d.i))),
+  close: closeSheet,
+  askLeave: () => confirmSheet('Leave this game?', view.phase === 'lobby' ? 'You can join again with the code.' : 'The others can carry on without you. To come back, join with the same name.', 'leave', 'Leave'),
+  leave: async () => {
+    closeSheet();
+    const result = await call('leave', {});
+    if (result.ok) forget();
+    else toast(result.error);
+  },
+};
+
+document.addEventListener('click', (e) => {
+  const el = e.target.closest('[data-do]');
+  if (!el || el.disabled) return;
+  touching = false;
+  TAPS[el.dataset.do]?.(el.dataset);
+  render();
+});
+document.addEventListener('submit', (e) => { e.preventDefault(); enter('join'); });
+document.addEventListener('input', (e) => {
+  if (e.target.id === 'name') ui.form.name = e.target.value;
+  if (e.target.id === 'code') {
+    ui.form.code = e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 5);
+    if (e.target.value !== ui.form.code) e.target.value = ui.form.code;
   }
-  banner.textContent = message;
-  banner.style.display = 'block';
-  clearTimeout(showInlineError._timer);
-  showInlineError._timer = setTimeout(() => { banner.style.display = 'none'; }, 4000);
-}
+  if (ui.canClaim) { ui.canClaim = null; ui.form.error = ''; render(); }
+});
+document.addEventListener('change', (e) => {
+  const role = e.target.dataset?.role;
+  if (role) act('setRoles', { roles: { ...view.optionalRoles, [role]: e.target.checked } });
+});
+
+render();
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {});
