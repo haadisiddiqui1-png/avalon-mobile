@@ -12,6 +12,8 @@ const PUBLIC = path.join(__dirname, '..', 'public');
 const ASSETS = {
   'client.js': path.join(PUBLIC, 'js', 'client.js'),
   'style.css': path.join(PUBLIC, 'css', 'style.css'),
+  'jost.woff2': path.join(PUBLIC, 'fonts', 'jost.woff2'),
+  'barlow-condensed.woff2': path.join(PUBLIC, 'fonts', 'barlow-condensed.woff2'),
   'socket.io.js': path.join(path.dirname(require.resolve('socket.io/package.json')), 'client-dist', 'socket.io.min.js'),
 };
 

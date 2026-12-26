@@ -340,9 +340,9 @@ function confirmSheet(title, text, action, label) {
 
 function questDetails(i) {
   const q = view.quests[i];
-  const cards = Array.from({ length: q.team.length }, (_, n) => (n < q.fails
+  const cards = Array.from({ length: q.team.length }, (_, n) => (n >= q.team.length - q.fails
     ? '<span class="qcard bad">Fail</span>' : '<span class="qcard good">Success</span>')).join('');
-  return `<h2>Quest ${i + 1} ${q.success ? 'succeeded' : 'failed'}</h2>
+  return `<h2 class="slab ${q.success ? '' : 'evil'}">Quest ${i + 1} ${q.success ? 'succeeded' : 'failed'}</h2>
     <div class="qcards">${cards}</div>
     ${q.success && q.fails ? '<p>This quest needed two Fail cards to fail.</p>' : ''}
     <p>Team: ${q.team.map((s) => esc(view.players[s].name)).join(', ')}</p>
@@ -359,20 +359,24 @@ function showQuestResult() {
 }
 
 // --- Screens ---
+const LOGO = '<svg class="logo" role="img" aria-label="Avalon" viewBox="0 0 640 200" fill="currentColor" fill-rule="evenodd"><path d="M84 14h38l34 128h-36l-7-28H79l-10 20 20-5L0 200l37-66-19 5z M101 52L87 92h22z"/><path d="M150 40h36l17 64 17-64h36l-34 102h-38z"/><path d="M270 40h36l34 102h-36l-5-18h-22l-5 18h-36z M288 70l-7 30h14z"/><path d="M348 40h34v73h38l-10 29h-62z"/><path d="M440 40h42l18 18v66l-18 18h-42l-18-18V58z M456 68v46h10V68z"/><path d="M508 40h32l22 46V14h34l8 116 19-5 17 75-76-64 14 2-36-66v70h-34z"/></svg>';
+// White panel with the lightning-cut edge. Every screen opens with one.
+const slab = (title, lead = '', kind = '') => `<div class="slab ${kind}"><h1>${title}</h1>${lead ? `<p class="lead">${lead}</p>` : ''}</div>`;
+const cover = (lead) => `<div class="slab cover"><h1>${LOGO}</h1>${lead ? `<p class="lead">${lead}</p>` : ''}</div>`;
 const button = (label, action, { kind = '', off = false, data = '' } = {}) =>
   `<button type="button" class="btn ${kind}" data-do="${action}" ${data} ${off || pending ? 'disabled' : ''}>${label}</button>`;
 
+const midName = (seat) => (seat === view.you ? 'you' : esc(view.players[seat].name)); // inside a sentence
 const nameOf = (seat) => (seat === view.you ? 'You' : esc(view.players[seat].name));
 
 function homeScreen() {
     const waking = pending && !socket.connected;
   if (claiming) {
-    return `<section class="home"><h1>Avalon</h1><p class="lead">Asking the host to let you back in as ${esc(claiming.name)}.</p>
+    return `<section class="home">${cover(`Asking the host to let you back in as ${esc(claiming.name)}.`)}
       ${button('Cancel', 'cancelClaim')}</section>`;
   }
   return `<section class="home">
-    <h1>Avalon</h1>
-    <p class="lead">5 to 14 players, in one room, each on their own phone.</p>
+    ${cover('5 to 14 players, in one room, each on their own phone.')}
     <form id="joinForm" autocomplete="off" novalidate>
       <label for="name">Your name</label>
       <input id="name" maxlength="20" autocomplete="off" autocapitalize="words" enterkeyhint="next">
@@ -382,8 +386,7 @@ function homeScreen() {
       ${ui.canClaim ? button('Ask the host to let me back in', 'claim', { kind: 'primary' }) : ''}
       <button class="btn ${ui.canClaim ? '' : 'primary'}" ${pending ? 'disabled' : ''}>${waking ? 'Waking the server' : 'Join game'}</button>
     </form>
-    <div class="or">or start your own</div>
-    ${button('Host a new game', 'create')}
+        ${button('Host a new game', 'create')}
   </section>`;
 }
 
@@ -398,8 +401,8 @@ function lobbyScreen() {
     <input type="checkbox" data-role="${key}" ${optionalRoles[key] ? 'checked' : ''} ${isHost && !pending ? '' : 'disabled'}>
     <span><b>${label}</b><small>${about}</small></span></label>`).join('');
   const setup = evilCount ? `${players.length} players: ${players.length - evilCount} good, ${evilCount} evil.` : '';
-  return `<header class="top"><div><small>Game code</small><strong class="bigcode">${view.code}</strong></div>
-      ${button('Invite', 'invite')}</header>
+  return `<div class="slab codeslab"><h1><small>Game code</small><span class="bigcode">${view.code}</span></h1>
+      ${button('Invite', 'invite', { kind: 'ink' })}</div>
     <section><h2>Players (${players.length})</h2><ul class="list">${rows}</ul></section>
     <section><h2>Extra roles</h2><p class="hint">Merlin and the Assassin are always in. ${setup}</p>${roles}</section>
     <footer class="actions"><p class="hint" role="status">${problem ? esc(problem) : (isHost ? 'Everyone here? Start when ready.' : 'Waiting for the host to start.')}</p>
@@ -411,7 +414,7 @@ function board() {
   const quests = view.quests.map((q, i) => {
     const state = q.success === null ? (i === view.quest && !['assassin', 'ended'].includes(view.phase) ? 'now' : '') : (q.success ? 'good' : 'bad');
     const result = q.success === null ? plural(q.size, 'player') : (q.success ? 'Success' : 'Failed');
-    const inner = `<b>${q.success === null ? q.size : (q.success ? '✓' : '✕')}</b>`;
+    const inner = `<svg viewBox="0 0 60 66" aria-hidden="true"><path d="M2 2h56l-4 42-24 20L6 44z"/></svg><b>${q.success === null ? q.size : (q.success ? '✓' : '✕')}</b>`;
     const label = `Quest ${i + 1}: ${result}${q.twoFail ? ', needs two fails to fail' : ''}`;
     const note = q.twoFail ? '<small>2 fails</small>' : '';
     return q.success === null
@@ -457,7 +460,7 @@ function lastVote() {
 function hostTools() {
   const parts = (view.claims || []).map((c) => `<section class="notice"><p><b>${esc(c.name)}</b> wants back in on a new phone. Is it really them?</p>
     <div class="pair">${button('No', 'deny', { data: `data-id="${c.playerId}"` })}${button('Yes, let them in', 'allow', { kind: 'primary', data: `data-id="${c.playerId}"` })}</div></section>`);
-  if (view.skippable) {
+  if (view.skippable && !parts.length) {
     const effect = {
       roles: 'They can still look at their role later.',
       proposing: 'The next player becomes leader.',
@@ -474,7 +477,7 @@ function hostTools() {
 const PHASES = {
   roles() {
     const seen = ui.peeked === view.gameId;
-    return `<h1>Look at your role</h1><p class="lead">Keep your screen away from everyone else.</p>
+    return `${slab(`Look at your role`, `Keep your screen away from everyone else.`)}
       <button type="button" class="facedown" data-peek>Hold here to see your role</button>
       ${view.myTurn ? button(seen ? 'I know my role' : 'Look at your role first', 'ready', { kind: 'primary', off: !seen })
         : `<p class="hint" role="status">Waiting for ${plural(view.waiting.length, 'player')}.</p>`}
@@ -483,10 +486,10 @@ const PHASES = {
   proposing() {
     const { size } = view.quests[view.quest];
     if (!view.myTurn) {
-      return `<h1>${nameOf(view.leader)} is picking a team</h1><p class="lead">Quest ${view.quest + 1} needs ${size} players.</p>${playerList()}${lastVote()}`;
+      return `${slab(`${esc(view.players[view.leader].name)} is picking a team`, `Quest ${view.quest + 1} needs ${size} players.`)}${playerList()}${lastVote()}`;
     }
     const n = ui.picks.size;
-    return `<h1>You are the leader</h1><p class="lead">Pick ${size} players for quest ${view.quest + 1}.</p>
+    return `${slab(`You are the leader`, `Pick ${size} players for quest ${view.quest + 1}.`)}
       ${playerList({ pick: 'team', limit: size })}
       ${button(n < size ? `Pick ${size - n} more` : 'Propose this team', 'propose', { kind: 'primary stick', off: n !== size })}
       ${button('Pass leadership', 'askPass', { kind: 'quiet' })}${lastVote()}`;
@@ -494,25 +497,24 @@ const PHASES = {
   voting() {
     const mine = view.myVote;
     const vote = (approve, label) => button(mine === approve ? `${label} ✓` : label, 'vote', { kind: mine === approve ? 'chosen' : '', data: `data-approve="${approve}" aria-pressed="${mine === approve}"` });
-    return `<h1>Vote on this team</h1>
-      <p class="lead">${view.leader === view.you ? 'You' : nameOf(view.leader)} picked <b>${view.team.map(nameOf).join(', ')}</b> for quest ${view.quest + 1}.</p>
+    return `${slab(`Vote on this team`, `${view.leader === view.you ? 'You' : nameOf(view.leader)} picked <b>${view.team.map(midName).join(', ')}</b> for quest ${view.quest + 1}.`)}
       <div class="pair">${vote(true, 'Approve')}${vote(false, 'Reject')}</div>
       <p class="hint" role="status">${mine === undefined ? 'Votes are shown once everyone has voted.' : `You can change your vote. Waiting for ${plural(view.waiting.length, 'player')}.`}</p>
       ${playerList()}`;
   },
   questing() {
     const wait = `<p class="hint" role="status">Waiting for ${plural(view.waiting.length, 'card')}.</p>`;
-    if (!view.team.includes(view.you)) return `<h1>Quest ${view.quest + 1} is under way</h1>${wait}${playerList()}${lastVote()}`;
-    if (!view.myTurn) return `<h1>Card played</h1>${wait}${playerList()}${lastVote()}`;
+    if (!view.team.includes(view.you)) return `${slab(`Quest ${view.quest + 1} is under way`)}${wait}${playerList()}${lastVote()}`;
+    if (!view.myTurn) return `${slab(`Card played`)}${wait}${playerList()}${lastVote()}`;
     const cards = [['success', 'Success'], ['fail', 'Fail']];
     if (ui.failFirst) cards.reverse();
-    return `<h1>Play a quest card</h1><p class="lead">Good players must play Success. The two cards swap sides at random, so nobody can tell from where you tap.</p>
+    return `${slab(`Play a quest card`, `Good players must play Success. The two cards swap sides at random, so nobody can tell from where you tap.`)}
       <div class="pair cards">${cards.map(([key, label]) => `<button type="button" class="play ${ui.card === key ? 'on' : ''}" aria-pressed="${ui.card === key}" data-do="card" data-card="${key}" ${pending ? 'disabled' : ''}>${label}</button>`).join('')}</div>
-      ${button('Play this card', 'playCard', { kind: 'primary', off: !ui.card })}${playerList()}`;
+      ${button('Play this card', 'playCard', { kind: 'primary stick', off: !ui.card })}${playerList()}`;
   },
   assassin() {
-    if (!view.myTurn) return '<h1>Good won three quests</h1><p class="lead">Now the Assassin gets one guess at who Merlin is. If they are right, evil wins.</p>';
-    return `<h1>Who is Merlin?</h1><p class="lead">Talk it over with the other evil players, then make your one guess.</p>
+    if (!view.myTurn) return slab('Good won three quests', 'Now the Assassin gets one guess at who Merlin is. If they are right, evil wins.');
+    return `${slab(`Who is Merlin?`, `Talk it over with the other evil players, then make your one guess.`)}
       ${playerList({ pick: 'guess', allowed: view.guessable })}
       ${button('Name this player as Merlin', 'askGuess', { kind: 'primary stick', off: ui.guess === null })}
       ${button('Give up the guess', 'askForfeit', { kind: 'quiet' })}`;
@@ -520,8 +522,7 @@ const PHASES = {
   ended() {
     const { winner, reason, guess } = view.end;
     const won = winner === view.role.alignment;
-    return `<h1 class="${winner}">${winner === 'good' ? 'Good' : 'Evil'} wins</h1>
-      <p class="lead">${END_REASONS[reason]}${guess === null ? '' : ` They named ${nameOf(guess)}.`} ${won ? 'You won.' : 'You lost.'}</p>
+    return `${slab(`${winner === 'good' ? 'Good' : 'Evil'} wins`, `${END_REASONS[reason]}${guess === null ? '' : ` They named ${midName(guess)}.`} ${won ? 'You won.' : 'You lost.'}`, winner)}
       <ul class="list">${view.players.map((p, i) => `<li><span class="who">${esc(p.name)}${i === view.you ? ' (you)' : ''}</span><span class="tag ${p.alignment}">${ROLES[p.role][0]}, ${p.alignment}</span></li>`).join('')}</ul>
       ${view.isHost ? button('Play again', 'again', { kind: 'primary' }) : `<p class="hint">Waiting for ${esc(view.players[view.host].name)} to start another game.</p>`}
       ${lastVote()}`;
@@ -529,6 +530,8 @@ const PHASES = {
 };
 
 let drawn = '';
+let drawnScreen = '';
+let enterTimer;
 let drawnTurn = 0;    // the round the visible buttons belong to
 let touching = false; // redrawing under a finger would swallow the tap, so wait until it lifts
 document.addEventListener('pointerdown', () => { touching = true; });
@@ -540,9 +543,9 @@ function render() {
   if (touching || !$('peek').hidden) return;
   let html;
   if (replaced) {
-    html = `<section class="home"><h1>Avalon</h1><p class="lead">This game is open in another tab.</p>${button('Use it here', 'useHere', { kind: 'primary' })}</section>`;
+    html = `<section class="home">${cover('This game is open in another tab.')}${button('Use it here', 'useHere', { kind: 'primary' })}</section>`;
   } else if (!session) html = homeScreen();
-  else if (!view) html = `<section class="home"><h1>Avalon</h1><p class="lead">Getting your game back.</p>${button('Leave this game', 'giveUp', { kind: 'quiet' })}</section>`;
+  else if (!view) html = `<section class="home">${cover('Getting your game back.')}${button('Leave this game', 'giveUp', { kind: 'quiet' })}</section>`;
   else if (view.phase === 'lobby') html = lobbyScreen();
   else html = `${board()}${hostTools()}<section class="stage">${PHASES[view.phase]()}</section>`;
 
@@ -556,6 +559,14 @@ function render() {
     : '';
   const cursor = active && active.tagName === 'INPUT' && active.type === 'text' ? active.selectionStart : null;
   $('app').innerHTML = html;
+  // The entrance plays only when the screen really changes, never on routine updates.
+  const screen = view ? `${view.gameId}:${view.turn}` : 'home';
+  if (screen !== drawnScreen) {
+    drawnScreen = screen;
+    $('app').classList.add('enter');
+    clearTimeout(enterTimer);
+    enterTimer = setTimeout(() => $('app').classList.remove('enter'), 600);
+  } else $('app').classList.remove('enter');
   // Filled in separately so typing never counts as a screen change that redraws the form.
   if ($('joinForm')) {
     $('name').value = ui.form.name;

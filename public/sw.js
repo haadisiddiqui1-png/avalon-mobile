@@ -1,7 +1,7 @@
 // Keeps a copy of the app on the phone so it opens at once, even while the free server is asleep.
 const VERSION = '__VERSION__';
 const CACHE = `avalon-${VERSION}`;
-const FILES = ['style.css', 'client.js', 'socket.io.js'].map((f) => `/a/${VERSION}/${f}`);
+const FILES = ['style.css', 'client.js', 'socket.io.js', 'jost.woff2', 'barlow-condensed.woff2'].map((f) => `/a/${VERSION}/${f}`);
 
 self.addEventListener('install', (event) => {
   event.waitUntil(caches.open(CACHE).then((c) => c.addAll(['/', ...FILES])).then(() => self.skipWaiting()));
