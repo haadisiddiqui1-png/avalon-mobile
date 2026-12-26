@@ -178,6 +178,7 @@ async function askToReturn() {
 socket.on('connect', () => {
   everConnected = true;
   showStatus();
+  render();
   resume();
 });
 
