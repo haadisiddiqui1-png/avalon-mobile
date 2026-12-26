@@ -1,8 +1,9 @@
 services:
   - type: web
-    name: avalon-mobile
+    name: avalon-game
     runtime: node
     plan: free
+    region: frankfurt
     buildCommand: npm ci --omit=dev
     startCommand: node server/index.js
     healthCheckPath: /healthz

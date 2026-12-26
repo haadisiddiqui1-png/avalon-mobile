@@ -25,7 +25,7 @@ function checkGameEnd({ questResults, rejectCountThisRound }) {
   if (rejectCountThisRound >= 5) {
     return { ended: true, winner: 'evil', reason: 'five-rejects' };
   }
-  // Three successes doesn't end the game outright — the Assassin phase (Task 9) decides it.
+  // Three successes doesn't end the game outright. The Assassin phase decides it.
   return { ended: false, winner: null, reason: null };
 }
 
