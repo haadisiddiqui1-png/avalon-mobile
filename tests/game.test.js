@@ -204,3 +204,21 @@ test('names must be unique, whatever the capitals', () => {
   assert.match(addPlayer(lobby(5), 'p3', 'x').error, /already here/);
   assert.match(addPlayer(lobby(14), 'New', 'x').error, /full/);
 });
+
+test('host can reset a game in progress back to the lobby, and only the host can', () => {
+  const room = started(5);
+  const leader = room.leader;
+  must(go(room, leader, 'propose', { team: teamOf(room, [leader]) }));
+  must(go(room, 1, 'vote', { approve: true }));
+  assert.ok(go(room, 1, 'reset').error, 'a non-host cannot reset');
+  must(go(room, 0, 'reset'));
+  assert.strictEqual(room.phase, 'lobby');
+  assert.strictEqual(room.players.length, 5);
+  assert.deepStrictEqual(room.quests, []);
+  assert.deepStrictEqual(room.votes, {});
+  assert.strictEqual(room.team, null);
+  assert.strictEqual(room.gameId, null);
+  assert.ok(room.players.every((p) => p.role === null && p.ready === false));
+  assert.ok(go(room, 0, 'reset').error, 'reset is refused in the lobby');
+  must(go(room, 0, 'start'));
+});

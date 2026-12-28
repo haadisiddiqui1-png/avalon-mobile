@@ -255,6 +255,22 @@ const ACTIONS = {
     skipSeat(room, seat);
     return ok();
   } },
+  reset: { host: true, run(room, seat) {
+    if (room.phase === 'lobby') return fail('The game has not started yet.');
+    room.hostId = room.players[seat].id;
+    room.players = room.players.filter((p) => !p.left);
+    room.players.forEach((p) => { p.role = null; p.ready = false; });
+    room.gameId = null;
+    room.team = null;
+    room.quests = [];
+    room.votes = {};
+    room.cards = {};
+    room.rejects = 0;
+    room.lastVote = null;
+    room.end = null;
+    setPhase(room, 'lobby');
+    return ok();
+  } },
   again: { phase: 'ended', host: true, run(room, seat) {
     room.hostId = room.players[seat].id;
     room.players = room.players.filter((p) => !p.left);

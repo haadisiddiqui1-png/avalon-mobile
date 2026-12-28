@@ -422,7 +422,8 @@ function board() {
       : `<li><button type="button" class="shield ${state}" data-do="quest" data-i="${i}" aria-label="${label}. Show team">${inner}</button>${note}</li>`;
   }).join('');
   const pips = Array.from({ length: 5 }, (_, i) => `<i class="${i < view.rejects ? 'on' : ''}"></i>`).join('');
-  return `<header class="top slim"><span class="codeline">Game ${view.code}</span>${button('Leave', 'askLeave', { kind: 'quiet' })}</header>
+  return `<header class="top slim"><span class="codeline">Game ${view.code}</span>
+    <span class="topActions">${view.isHost ? button('Reset', 'askReset', { kind: 'quiet' }) : ''}${button('Leave', 'askLeave', { kind: 'quiet' })}</span></header>
     <ol class="quests">${quests}</ol>
     <p class="rejects ${view.rejects >= 4 ? 'hot' : ''}"><span class="pips" aria-hidden="true">${pips}</span>
       ${view.rejects} of 5 rejected${view.rejects >= 4 ? '. One more and evil wins.' : ''}</p>`;
@@ -624,6 +625,8 @@ const TAPS = {
   allow: (d) => call('answerClaim', { playerId: d.id, allow: true }).then((r) => r.error && toast(r.error)),
   deny: (d) => call('answerClaim', { playerId: d.id, allow: false }).then((r) => r.error && toast(r.error)),
   again: () => act('again'),
+  askReset: () => confirmSheet('Reset the game?', 'Everyone goes back to the lobby. Roles and quests are cleared.', 'resetNow', 'Reset game'),
+  resetNow: () => { closeSheet(); act('reset'); },
   quest: (d) => openSheet(questDetails(Number(d.i))),
   close: closeSheet,
   askLeave: () => confirmSheet('Leave this game?', view.phase === 'lobby' ? 'You can join again with the code.' : 'The others can carry on without you. To come back, join with the same name.', 'leave', 'Leave'),

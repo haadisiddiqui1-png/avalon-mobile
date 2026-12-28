@@ -84,7 +84,9 @@ form .btn + .btn { margin-top: 12px; }
 .codeslab small { display: block; margin-bottom: 4px; font-size: .9375rem; font-weight: 700; letter-spacing: .06em; }
 .bigcode { display: block; font: 600 4rem/.8 var(--condensed); letter-spacing: .06em; }
 .top { display: flex; justify-content: space-between; align-items: center; gap: 16px; }
-.top .btn { width: auto; min-height: 48px; margin-right: -16px; font-size: .875rem; }
+.top .btn { width: auto; min-height: 48px; font-size: .875rem; }
+.topActions { display: flex; align-items: center; gap: 12px; margin-right: -16px; }
+.topActions .btn:last-child { margin-right: 0; }
 .codeline { font: 600 1.25rem/1 var(--condensed); letter-spacing: .06em; text-transform: uppercase; }
 
 /* Players read like a tour date list. */
